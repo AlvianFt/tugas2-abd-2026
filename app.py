@@ -4,7 +4,31 @@ Data: Open-Meteo Historical Weather API (reanalisis ERA5), per jam, 38 ibu kota 
 Data diolah oleh pipeline di scripts/ dan dibaca lewat fungsi kueri di src/.
 """
 
+from datetime import date
+
 import streamlit as st
+
+from src.lokasi import LOKASI
+
+TANGGAL_AWAL = date(2020, 1, 1)
+TANGGAL_AKHIR = date(2024, 12, 31)
+
+PULAU = {
+    "Sumatera": ["aceh", "sumut", "sumbar", "riau", "kepri", "jambi", "sumsel", "babel", "bengkulu", "lampung"],
+    "Jawa": ["jakarta", "banten", "jabar", "jateng", "diy", "jatim"],
+    "Bali & Nusa Tenggara": ["bali", "ntb", "ntt"],
+    "Kalimantan": ["kalbar", "kalteng", "kalsel", "kaltim", "kaltara"],
+    "Sulawesi": ["sulut", "gorontalo", "sulteng", "sulbar", "sulsel", "sultra"],
+    "Maluku & Papua": ["maluku", "malut", "papua", "pabar", "pabarda", "papteng", "pappeg", "papsel"],
+}
+
+# Indikator yang bisa dipilih pengguna: label tampilan -> nama kolom di dataset
+INDIKATOR = {
+    "Curah hujan (mm)": "curah_hujan_mm",
+    "Suhu (°C)": "suhu_c",
+    "Kelembapan (%)": "kelembapan_pct",
+    "Kecepatan angin (km/jam)": "kecepatan_angin_kmh",
+}
 
 st.set_page_config(
     page_title="Cuaca Ekstrem Indonesia",
@@ -19,12 +43,68 @@ st.caption(
     "1 Januari 2020 – 31 Desember 2024."
 )
 
+# --- Sidebar filter ---
+st.sidebar.header("🔍 Filter")
+
+pulau_terpilih = st.sidebar.multiselect(
+    "Wilayah (pulau)",
+    options=list(PULAU),
+    default=list(PULAU),
+    help="Mempersempit daftar provinsi di bawah.",
+)
+kode_tersedia = [kode for pulau in pulau_terpilih for kode in PULAU[pulau]]
+nama_provinsi = {lok["kode"]: lok["provinsi"] for lok in LOKASI}
+
+provinsi_terpilih = st.sidebar.multiselect(
+    "Provinsi",
+    options=kode_tersedia,
+    default=kode_tersedia,
+    format_func=lambda kode: nama_provinsi[kode],
+)
+
+rentang_tanggal = st.sidebar.date_input(
+    "Rentang tanggal",
+    value=(TANGGAL_AWAL, TANGGAL_AKHIR),
+    min_value=TANGGAL_AWAL,
+    max_value=TANGGAL_AKHIR,
+    format="DD/MM/YYYY",
+)
+
+label_indikator = st.sidebar.selectbox("Indikator utama", options=list(INDIKATOR))
+
+ambang_hujan = st.sidebar.slider(
+    "Ambang hujan ekstrem harian (mm)",
+    min_value=50,
+    max_value=200,
+    value=100,
+    step=10,
+    help="BMKG: hujan lebat 50–100 mm/hari, sangat lebat > 100 mm/hari, ekstrem > 150 mm/hari.",
+)
+
+# date_input mengembalikan satu tanggal selama pengguna baru memilih tanggal awal
+if isinstance(rentang_tanggal, tuple) and len(rentang_tanggal) == 2:
+    tanggal_mulai, tanggal_selesai = rentang_tanggal
+else:
+    tanggal_mulai = tanggal_selesai = rentang_tanggal[0] if isinstance(rentang_tanggal, tuple) else rentang_tanggal
+
+filter_aktif = {
+    "provinsi": [nama_provinsi[kode] for kode in provinsi_terpilih],
+    "tanggal_mulai": tanggal_mulai,
+    "tanggal_selesai": tanggal_selesai,
+    "indikator": INDIKATOR[label_indikator],
+    "ambang_hujan": ambang_hujan,
+}
+
+st.sidebar.caption(
+    f"{len(provinsi_terpilih)} provinsi · {tanggal_mulai:%d/%m/%Y} – {tanggal_selesai:%d/%m/%Y}"
+)
+
 # --- Kartu KPI (diisi setelah kueri backend tersedia) ---
 kpi_1, kpi_2, kpi_3, kpi_4 = st.columns(4)
 kpi_1.metric("Hujan harian tertinggi", "–")
 kpi_2.metric("Suhu tertinggi", "–")
 kpi_3.metric("Hari hujan ekstrem", "–")
-kpi_4.metric("Provinsi dipantau", "38")
+kpi_4.metric("Provinsi dipilih", f"{len(provinsi_terpilih)} dari 38")
 
 # --- Tab utama ---
 tab_tren, tab_ekstrem, tab_peta, tab_prediksi, tab_tabel = st.tabs(
