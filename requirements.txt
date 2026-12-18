@@ -1,8 +1,10 @@
-streamlit>=1.50.0
-duckdb>=1.1.0
-polars>=1.6.0
-plotly>=5.24.0
-altair>=5.3.0
-pyarrow>=17.0.0
-numpy>=1.26.0
-scikit-learn>=1.5.0
+# Versi dikunci (==) agar CI, Docker lokal, dan Streamlit Community Cloud memasang paket yang sama.
+# Perbarui dengan sengaja: ubah versi, jalankan pytest dan streamlit run app.py, lalu buka PR.
+streamlit==1.68.0
+duckdb==2.0.1
+polars==2.2.0
+plotly==7.2.0
+altair==6.4.0
+pyarrow==26.0.1
+numpy==2.5.5
+scikit-learn==1.10.0
