@@ -1,0 +1,13 @@
+# Tema dan pengaturan dashboard cuaca ekstrem.
+# Dibaca otomatis oleh Streamlit, baik saat dijalankan lokal maupun di Streamlit Community Cloud.
+
+[theme]
+base = "light"
+primaryColor = "#1565C0"              # biru: aksen tombol, slider, dan pilihan aktif
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#EEF3F8"  # latar sidebar dan kartu
+textColor = "#1F2933"
+font = "sans serif"
+
+[browser]
+gatherUsageStats = false
