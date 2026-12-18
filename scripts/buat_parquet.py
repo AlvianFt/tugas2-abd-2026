@@ -6,7 +6,9 @@ Keluaran: data/processed/cuaca/tahun=YYYY/*.parquet
 Tahap:
   1. Polars membaca setiap JSON, mengganti nama kolom ke bahasa Indonesia, memberi tipe
      (waktu -> Datetime, nilai cuaca -> Float64) dan menambahkan atribut lokasi.
-  2. DuckDB menulis hasil gabungan ke Parquet dengan PARTITION_BY (tahun) dan kompresi ZSTD,
+  2. src/validasi.py memeriksa kelengkapan per jam, duplikat, null, dan rentang nilai;
+     proses berhenti bila ada masalah.
+  3. DuckDB menulis hasil gabungan ke Parquet dengan PARTITION_BY (tahun) dan kompresi ZSTD,
      sehingga kueri yang memfilter tahun hanya membaca folder tahun yang diperlukan.
 
 Contoh:
@@ -25,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from src.lokasi import LOKASI  # noqa: E402
+from src.validasi import hitung_null, validasi  # noqa: E402
 
 RAW_DIR = ROOT / "data" / "raw" / "openmeteo"
 PROCESSED_DIR = ROOT / "data" / "processed" / "cuaca"
@@ -97,8 +100,19 @@ def tulis_parquet(df: pl.DataFrame) -> None:
     print(f"  ukuran       : {ukuran_mb:.1f} MB")
 
 
+def periksa_kualitas(df: pl.DataFrame) -> None:
+    """Menghentikan proses bila data gagal validasi, agar Parquet rusak tidak pernah ditulis."""
+    null = hitung_null(df)
+    print("Nilai null per kolom:", null if null else "tidak ada")
+    masalah = validasi(df)
+    if masalah:
+        raise SystemExit("Validasi gagal:\n  - " + "\n  - ".join(masalah))
+    print("Validasi lolos: lengkap per jam, tanpa duplikat, nilai dalam rentang wajar")
+
+
 def main() -> None:
     df = gabung_semua()
+    periksa_kualitas(df)
     tulis_parquet(df)
 
 
