@@ -114,14 +114,15 @@ ambang_hujan = st.sidebar.slider(
     help="BMKG: hujan lebat 50–100 mm/hari, sangat lebat > 100 mm/hari, ekstrem > 150 mm/hari.",
 )
 
-# date_input mengembalikan satu tanggal selama pengguna baru memilih tanggal awal
-if isinstance(rentang_tanggal, tuple) and len(rentang_tanggal) == 2:
-    tanggal_mulai, tanggal_selesai = rentang_tanggal
-else:
-    tanggal_mulai = tanggal_selesai = rentang_tanggal[0] if isinstance(rentang_tanggal, tuple) else rentang_tanggal
+# date_input mengembalikan satu tanggal selama pengguna baru memilih tanggal awal, atau kosong bila dihapus
+if len(rentang_tanggal) != 2:
+    st.info("Pilih tanggal awal dan tanggal akhir di sidebar untuk menampilkan data.")
+    st.stop()
+tanggal_mulai, tanggal_selesai = rentang_tanggal
 
 filter_aktif = {
-    "provinsi": [nama_provinsi[kode] for kode in provinsi_terpilih],
+    # Diurutkan agar pilihan yang sama selalu memakai cache yang sama
+    "provinsi": tuple(sorted(nama_provinsi[kode] for kode in provinsi_terpilih)),
     "tanggal_mulai": tanggal_mulai,
     "tanggal_selesai": tanggal_selesai,
     "indikator": INDIKATOR[label_indikator],
@@ -131,6 +132,21 @@ filter_aktif = {
 st.sidebar.caption(
     f"{len(provinsi_terpilih)} provinsi · {tanggal_mulai:%d/%m/%Y} – {tanggal_selesai:%d/%m/%Y}"
 )
+
+# --- Data sesuai filter ---
+if not filter_aktif["provinsi"]:
+    st.warning("Belum ada provinsi yang dipilih. Pilih minimal satu provinsi di sidebar.")
+    st.stop()
+
+try:
+    df_harian = muat_harian(filter_aktif["provinsi"], tanggal_mulai, tanggal_selesai)
+except duckdb.Error:
+    st.error("Dataset di HuggingFace belum bisa dibaca. Periksa koneksi internet, lalu muat ulang halaman.")
+    st.stop()
+
+if df_harian.is_empty():
+    st.warning("Tidak ada data untuk kombinasi filter ini. Ubah provinsi atau rentang tanggal di sidebar.")
+    st.stop()
 
 # --- Kartu KPI (diisi setelah kueri backend tersedia) ---
 kpi_1, kpi_2, kpi_3, kpi_4 = st.columns(4)
@@ -162,7 +178,26 @@ with tab_prediksi:
 
 with tab_tabel:
     st.subheader("Data Terfilter")
-    st.info("Tabel data sesuai filter dan tombol unduh akan ditampilkan di sini.")
+    st.caption(f"{df_harian.height:,} baris harian sesuai filter".replace(",", "."))
+    st.dataframe(
+        df_harian.select(
+            "tanggal", "provinsi", "kota", "hujan_mm", "kategori_hujan",
+            "suhu_rata", "suhu_maks", "suhu_min", "kelembapan_rata", "angin_maks",
+        ),
+        hide_index=True,
+        column_config={
+            "tanggal": st.column_config.DateColumn("Tanggal", format="DD/MM/YYYY"),
+            "provinsi": "Provinsi",
+            "kota": "Kota",
+            "hujan_mm": "Hujan (mm)",
+            "kategori_hujan": "Kategori hujan",
+            "suhu_rata": "Suhu rata-rata (°C)",
+            "suhu_maks": "Suhu maks (°C)",
+            "suhu_min": "Suhu min (°C)",
+            "kelembapan_rata": "Kelembapan (%)",
+            "angin_maks": "Angin maks (km/jam)",
+        },
+    )
 
 st.divider()
 st.caption(
