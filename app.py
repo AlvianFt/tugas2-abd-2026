@@ -140,6 +140,7 @@ if not filter_aktif["provinsi"]:
 
 try:
     df_harian = muat_harian(filter_aktif["provinsi"], tanggal_mulai, tanggal_selesai)
+    kpi = muat_kpi(filter_aktif["provinsi"], tanggal_mulai, tanggal_selesai, ambang_hujan)
 except duckdb.Error:
     st.error("Dataset di HuggingFace belum bisa dibaca. Periksa koneksi internet, lalu muat ulang halaman.")
     st.stop()
@@ -148,12 +149,31 @@ if df_harian.is_empty():
     st.warning("Tidak ada data untuk kombinasi filter ini. Ubah provinsi atau rentang tanggal di sidebar.")
     st.stop()
 
-# --- Kartu KPI (diisi setelah kueri backend tersedia) ---
+
+
+def angka(nilai: float, desimal: int = 0) -> str:
+    """Format angka Indonesia: titik untuk ribuan, koma untuk desimal."""
+    return f"{nilai:,.{desimal}f}".translate(str.maketrans(",.", ".,"))
+
+
+# --- Kartu KPI ---
 kpi_1, kpi_2, kpi_3, kpi_4 = st.columns(4)
-kpi_1.metric("Hujan harian tertinggi", "–")
-kpi_2.metric("Suhu tertinggi", "–")
-kpi_3.metric("Hari hujan ekstrem", "–")
-kpi_4.metric("Provinsi dipilih", f"{len(provinsi_terpilih)} dari 38")
+with kpi_1:
+    st.metric("Hujan harian tertinggi", f"{angka(kpi['hujan_harian_maks'], 1)} mm")
+    st.caption(f"{kpi['kota_hujan_maks']}, {kpi['tanggal_hujan_maks']:%d/%m/%Y}")
+with kpi_2:
+    st.metric("Suhu tertinggi", f"{angka(kpi['suhu_maks'], 1)} °C")
+    st.caption(f"{kpi['kota_suhu_maks']}, {kpi['tanggal_suhu_maks']:%d/%m/%Y}")
+with kpi_3:
+    st.metric(
+        "Hari hujan ekstrem",
+        angka(kpi["hari_ekstrem"]),
+        help="Dihitung per kota: dua kota yang melewati ambang pada tanggal yang sama dihitung dua hari.",
+    )
+    st.caption(f"Hujan di atas {ambang_hujan} mm/hari")
+with kpi_4:
+    st.metric("Provinsi dipilih", f"{len(provinsi_terpilih)} dari 38")
+    st.caption(f"Dari {angka(kpi['total_baris_jam'])} data per jam")
 
 # --- Tab utama ---
 tab_tren, tab_ekstrem, tab_peta, tab_prediksi, tab_tabel = st.tabs(
@@ -178,7 +198,7 @@ with tab_prediksi:
 
 with tab_tabel:
     st.subheader("Data Terfilter")
-    st.caption(f"{df_harian.height:,} baris harian sesuai filter".replace(",", "."))
+    st.caption(f"{angka(df_harian.height)} baris harian sesuai filter")
     st.dataframe(
         df_harian.select(
             "tanggal", "provinsi", "kota", "hujan_mm", "kategori_hujan",
