@@ -4,10 +4,15 @@ Data: Open-Meteo Historical Weather API (reanalisis ERA5), per jam, 38 ibu kota 
 Data diolah oleh pipeline di scripts/ dan dibaca lewat fungsi kueri di src/.
 """
 
+import tempfile
 from datetime import date
+from pathlib import Path
 
+import duckdb
+import polars as pl
 import streamlit as st
 
+from src import queries
 from src.lokasi import LOKASI
 
 TANGGAL_AWAL = date(2020, 1, 1)
@@ -36,6 +41,34 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+
+
+
+# --- Koneksi dan caching ---
+# Data per jam tetap di Parquet, tidak dimuat utuh ke memori; yang disimpan di cache hanya hasil agregasi DuckDB per kombinasi filter.
+@st.cache_resource(show_spinner="Mengambil dataset dari HuggingFace...")
+def koneksi() -> duckdb.DuckDBPyConnection:
+    """Satu koneksi DuckDB yang dipakai bersama oleh semua sesi pengguna."""
+    # Kueri langsung ke hf:// perlu beberapa detik setiap kali karena file diperiksa ulang lewat internet.
+    # Karena itu dataset (sekitar 6 MB) disalin sekali ke disk server, lalu semua kueri membaca salinannya.
+    salinan = (Path(tempfile.mkdtemp(prefix="cuaca_")) / "cuaca").as_posix()
+    with queries.buat_koneksi() as sumber:
+        sumber.execute(
+            f"COPY (SELECT * FROM cuaca) TO '{salinan}' (FORMAT PARQUET, PARTITION_BY (tahun), COMPRESSION ZSTD)"
+        )
+    return queries.buat_koneksi(f"{salinan}/**/*.parquet")
+
+
+@st.cache_data(ttl=3600, max_entries=30, show_spinner="Memuat data harian...")
+def muat_harian(provinsi: tuple, mulai: date, akhir: date) -> pl.DataFrame:
+    # cursor() membuat koneksi turunan yang aman dipakai bersamaan oleh beberapa sesi
+    return queries.query_harian(koneksi().cursor(), provinsi, mulai, akhir)
+
+
+@st.cache_data(ttl=3600, max_entries=100, show_spinner="Menghitung ringkasan...")
+def muat_kpi(provinsi: tuple, mulai: date, akhir: date, ambang_hujan: int) -> dict:
+    return queries.query_kpi(koneksi().cursor(), provinsi, mulai, akhir, ambang_hujan)
+
 
 st.title("🌦️ Pemantauan Cuaca Ekstrem 38 Provinsi Indonesia")
 st.caption(
