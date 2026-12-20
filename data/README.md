@@ -26,10 +26,12 @@ Dashboard membaca dataset dari HuggingFace, jadi langkah ini hanya diperlukan un
 pip install -r requirements.txt
 python scripts/unduh_openmeteo.py
 python scripts/buat_parquet.py
+python scripts/latih_model.py
 ```
 
 1. `unduh_openmeteo.py` mengunduh satu JSON per kota ke `data/raw/openmeteo/<kode>.json`, dengan jeda antar kota agar tidak melewati batas API gratis. Kota yang sudah terunduh dilewati, jadi skrip aman dijalankan ulang bila terputus. Opsi: `--hanya jakarta aceh` untuk kota tertentu, `--paksa` untuk mengunduh ulang.
 2. `buat_parquet.py` menggabungkan semua JSON dengan Polars, menjalankan validasi, lalu menulis Parquet dengan DuckDB ke `data/processed/cuaca/tahun=YYYY/`.
+3. `latih_model.py` melatih model suhu maksimum, mencetak evaluasinya, dan menyimpan prediksi 2024 ke `data/processed/prediksi/prediksi_suhu.parquet`.
 
 Publikasi ke HuggingFace Datasets (perlu `hf auth login` dengan token Write):
 
@@ -43,10 +45,11 @@ Folder `data/raw/` dan `data/processed/` diabaikan oleh `.gitignore`, sehingga d
 
 ## Cara Dashboard Membaca Data
 
-`src/queries.py` membaca `hf://datasets/Alv5/cuaca-ekstrem-indonesia/cuaca/**/*.parquet` langsung dengan DuckDB. Untuk memakai data lokal, atur environment variable sebelum menjalankan aplikasi (PowerShell):
+`src/queries.py` membaca `hf://datasets/Alv5/cuaca-ekstrem-indonesia/cuaca/**/*.parquet` dengan DuckDB. Saat aplikasi mulai, `app.py` menyalin dataset itu sekali ke disk server agar kueri berikutnya cepat. Untuk memakai data lokal, atur environment variable sebelum menjalankan aplikasi (PowerShell):
 
 ```powershell
 $env:CUACA_PARQUET = "data/processed/cuaca/**/*.parquet"
+$env:PREDIKSI_PARQUET = "data/processed/prediksi/prediksi_suhu.parquet"
 streamlit run app.py
 ```
 
@@ -81,6 +84,33 @@ Aturan di `src/validasi.py` dijalankan sebelum Parquet ditulis; bila ada yang ga
 | `kelembapan_pct` | Float64 | Kelembapan relatif 2 m (%) |
 | `kecepatan_angin_kmh` | Float64 | Kecepatan angin 10 m (km/jam) |
 | `tahun` | Int64 | Kolom partisi Parquet (dari `waktu`) |
+
+---
+
+## Data Prediksi Suhu
+
+`prediksi/prediksi_suhu.parquet` berisi hasil model pada data uji 2024: 13.908 baris (366 hari × 38 kota).
+
+| Nama Kolom | Tipe Data | Deskripsi |
+|------------|:---------:|-----------|
+| `tanggal` | Date | Tanggal yang diprediksi |
+| `kode`, `provinsi`, `kota` | Utf8 | Lokasi, sama dengan data cuaca |
+| `aktual` | Float64 | Suhu maksimum harian sebenarnya (°C) |
+| `prediksi` | Float64 | Suhu maksimum menurut model (°C) |
+| `baseline` | Float64 | Suhu maksimum hari sebelumnya (°C), sebagai pembanding |
+
+**Cara model bekerja** (`src/model.py`):
+- **Model:** satu `HistGradientBoostingRegressor` dari scikit-learn untuk semua kota.
+- **Fitur:** suhu maksimum 1, 2, 3, dan 7 hari sebelumnya; rata-rata 7 dan 30 hari sebelumnya; suhu minimum, hujan, kelembapan, dan angin kemarin; posisi hari dalam setahun; serta lintang dan bujur. Semua fitur cuaca berasal dari hari sebelum tanggal yang diprediksi.
+- **Pembagian data:** latih 2020–2023, uji 2024. Pengaturan model dipilih dengan latih 2020–2022 dan validasi 2023, sehingga data uji tidak ikut memengaruhi pilihan.
+- **Hemat memori:** model dilatih dari ringkasan harian (sekitar 69 ribu baris) hasil agregasi DuckDB, bukan dari 1,67 juta baris per jam.
+
+| Metrik (data uji 2024) | Model | Baseline |
+|------------------------|:-----:|:--------:|
+| RMSE | **1,134 °C** | 1,407 °C |
+| MAE | **0,874 °C** | 1,042 °C |
+
+RMSE turun 19,4% dari baseline, dan lebih rendah di semua 38 provinsi. Kelemahannya, model cenderung meremehkan hari yang sangat panas.
 
 ---
 
