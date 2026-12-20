@@ -59,6 +59,10 @@ st.set_page_config(
 @st.cache_resource(show_spinner="Mengambil dataset dari HuggingFace...")
 def koneksi() -> duckdb.DuckDBPyConnection:
     """Satu koneksi DuckDB yang dipakai bersama oleh semua sesi pengguna."""
+    # Polars harus dipakai sekali sebelum DuckDB. Tanpa ini server bisa mati (segmentation fault) bila
+    # halaman ditutup saat data pertama dimuat, lalu sesi berikutnya memakai Polars di thread lain.
+    pl.DataFrame({"a": [1]}).lazy().select(pl.col("a").sum()).collect()
+
     # Kueri langsung ke hf:// perlu beberapa detik setiap kali karena file diperiksa ulang lewat internet.
     # Karena itu dataset (sekitar 6 MB) disalin sekali ke disk server, lalu semua kueri membaca salinannya.
     salinan = (Path(tempfile.mkdtemp(prefix="cuaca_")) / "cuaca").as_posix()
