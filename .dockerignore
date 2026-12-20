@@ -1,0 +1,24 @@
+# Tidak ikut masuk image: dashboard membaca data dari HuggingFace
+data/raw/
+data/processed/
+*.parquet
+*.csv
+
+# Rahasia jangan sampai tersimpan di dalam image
+.env
+.streamlit/secrets.toml
+
+# Tidak dibutuhkan saat aplikasi berjalan
+.git/
+.github/
+.claude/
+tests/
+docs/
+**/__pycache__/
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+Dockerfile
+.dockerignore
