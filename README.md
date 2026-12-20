@@ -1,8 +1,166 @@
-# Tugas 2: Data Product — Dashboard Analitik Interaktif
+# Dashboard Pemantauan Cuaca Ekstrem 38 Provinsi Indonesia
 
-Template repositori tim untuk **Tugas 2** mata kuliah **Analisis Big Data** (S1 Teknik Informatika / Sistem Informasi).
+**Tugas 2 Analisis Big Data, kelompok Kotak Bulat**
+
+Dashboard interaktif untuk melihat pola hujan, suhu, dan kejadian cuaca ekstrem di 38 ibu kota provinsi Indonesia sepanjang 2020–2024. Datanya 1.666.224 baris per jam dari Open-Meteo, diolah dengan DuckDB dan Polars, lalu ditampilkan dengan Streamlit dan Plotly.
 
 ---
+
+## Tautan Produk Data
+
+- **Live Dashboard (Streamlit Community Cloud):** https://cuaca-ekstrem-indonesia.streamlit.app
+- **Dataset Olahan (HuggingFace Datasets):** https://huggingface.co/datasets/Alv5/cuaca-ekstrem-indonesia
+- **Video Demo (3–5 Menit):** menyusul
+
+---
+
+## Fitur Dashboard
+
+| Tab | Isi |
+|-----|-----|
+| **Tren** | Hujan, suhu, kelembapan, atau angin: harian, rata-rata 7/30 hari, atau bulanan; perbandingan sampai 5 provinsi |
+| **Ekstrem & Anomali** | Jumlah hari hujan lebat menurut kategori BMKG, heatmap hujan bulan × provinsi, dan box plot suhu dengan hari anomali (IQR) |
+| **Peta** | Rata-rata indikator dan jumlah hari hujan ekstrem di 38 ibu kota provinsi |
+| **Prediksi Suhu** | Prediksi suhu maksimum esok hari, dibandingkan dengan nilai aktual dan baseline |
+| **Tabel** | Data harian sesuai filter, bisa diunduh sebagai CSV |
+
+Filter di sidebar: wilayah, provinsi, rentang tanggal, indikator utama, dan ambang hujan ekstrem.
+
+---
+
+## Anggota Kelompok dan Peran
+
+Identitas lengkap (nama, NIM, akun GitHub, peran) dicantumkan di [`identitas.md`](identitas.md). Setiap anggota memegang **satu peran**, dan peran itulah dasar nilai perorangan (lihat [Penilaian](#penilaian)).
+
+| No | Nama | Peran | Wilayah Kerja Utama |
+|:--:|------|-------|---------------------|
+| 1 | Alvian Farhat | **Data Backend + Repo & Deploy Maintainer** | `src/`, `tests/`, `scripts/`, `data/README.md`, dataset di HuggingFace Datasets, `.github/`, `Dockerfile`, `requirements.txt`, `README.md`, pengaturan repo dan Streamlit Community Cloud |
+| 2 | Alfito Afdhan Nugraha | **Aplikasi Frontend** | `app.py`, `pages/` (jika ada), `.streamlit/config.toml` |
+
+Kelompok 2 orang: salah satu anggota merangkap **Repo & Deploy Maintainer**.
+
+---
+
+## Prasyarat dan Menjalankan Dashboard Secara Lokal
+
+Butuh Python 3.12 (versi yang dipakai CI dan Streamlit Community Cloud) dan koneksi internet, karena data dibaca dari HuggingFace. Tidak perlu API key atau token.
+
+```bash
+git clone https://github.com/AlvianFt/tugas2-abd-2026.git
+cd tugas2-abd-2026
+```
+
+### 1. Menjalankan Langsung dengan Python (Lokal)
+```bash
+pip install -r requirements.txt
+streamlit run app.py
+```
+Akses dashboard di browser melalui: `http://localhost:8501`
+
+### 2. Menjalankan di Lingkungan Docker (bukti reprodusibilitas)
+```bash
+docker build -t bigdata-dashboard .
+docker run -p 8501:8501 bigdata-dashboard
+```
+
+### 3. Menjalankan Test
+```bash
+pip install pytest
+python -m pytest -q
+```
+
+Cara membangun ulang dataset dan model dari sumbernya ada di [`data/README.md`](data/README.md).
+
+---
+
+## Arsitektur dan Deploy
+
+```text
+Open-Meteo API ──▶ scripts/ (unduh, validasi, Parquet, model) ──▶ HuggingFace Datasets
+                                                                        │ hf://
+                          app.py (Streamlit, cache) ◀── src/queries.py (DuckDB) ◀──┘
+
+branch fitur ──PR──▶ GitHub Actions (lint + test) ──lolos + review──▶ main ──▶ Streamlit Community Cloud
+```
+
+- Setiap merge ke `main` langsung dideploy oleh Streamlit Community Cloud. Cloud membangun environment dari `requirements.txt`, sedangkan `Dockerfile` dipakai untuk menjalankan dashboard secara lokal.
+- Workflow `jaga_app_aktif.yml` membuka dashboard setiap 6 jam agar tidak tidur.
+- Rancangan lengkap ada di [`docs/architecture.md`](docs/architecture.md), langkah deploy di [`docs/tutorial_deploy.md`](docs/tutorial_deploy.md).
+
+---
+
+## Struktur Folder Repositori
+
+```text
+.
+├── .github/workflows/
+│   ├── lint_check.yml           # CI: compile, lint, test
+│   └── jaga_app_aktif.yml       # Cron setiap 6 jam: jaga dashboard tetap aktif
+├── .streamlit/config.toml       # Tema dashboard
+├── data/README.md               # Sumber, skema, kualitas, dan batasan data
+├── docs/                        # Dokumen arsitektur dan tutorial deploy
+├── scripts/
+│   ├── unduh_openmeteo.py       # Mengunduh data mentah per kota
+│   ├── buat_parquet.py          # Validasi dan konversi ke Parquet per tahun
+│   └── latih_model.py           # Melatih dan mengevaluasi model suhu
+├── src/
+│   ├── lokasi.py                # Daftar 38 ibu kota provinsi
+│   ├── validasi.py              # Aturan kualitas data
+│   ├── queries.py               # Kueri DuckDB berparameter dan transformasi Polars
+│   └── model.py                 # Fitur, model, dan metrik prediksi suhu
+├── tests/                       # Test otomatis (pytest)
+├── app.py                       # Aplikasi Streamlit
+├── Dockerfile                   # Menjalankan dashboard secara lokal
+├── identitas.md                 # Nama, NIM, akun GitHub, dan peran anggota
+└── requirements.txt             # Pustaka Python dengan versi pasti
+```
+
+---
+
+## Insight Utama
+
+Semua angka berasal dari data lengkap 2020–2024 di 38 ibu kota provinsi.
+
+1. **Kemarau 2023 paling kering dalam lima tahun.** Rata-rata hujan 30 hari turun sampai 3,1 mm/hari pada Agustus 2023, sedangkan titik terendah 2022 masih 6,9 mm/hari. Kondisi ini bertepatan dengan El Niño 2023. *(Tab Tren)*
+2. **Hujan lebat terpusat di beberapa kota.** Jayapura (47 hari), Padang (42 hari), dan Bengkulu (30 hari) menyumbang lebih dari seperempat dari 432 kejadian hujan lebat ke atas. Hujan ekstrem di atas 150 mm/hari hanya 27 kejadian, 6 di antaranya di Jayapura. *(Tab Ekstrem & Anomali, grafik batang)*
+3. **Musim hujan tidak datang bersamaan.** Kupang hanya menerima 6–21 mm/bulan pada Mei–September, sedangkan Ambon justru mencapai puncaknya pada Juli (537 mm/bulan). *(Tab Ekstrem & Anomali, heatmap)*
+4. **Hari panas tidak biasa menumpuk di 2023 dan 2024.** Dari 686 hari anomali yang lebih panas dari biasanya, 615 hari (sekitar 90%) terjadi pada dua tahun itu, terutama September–Oktober. *(Tab Ekstrem & Anomali, box plot)*
+5. **Daerah kering pun bisa mengalami hujan paling ekstrem.** Kupang punya rata-rata hujan terendah (4,3 mm/hari), tetapi juga hujan harian tertinggi: 301,9 mm pada 4 April 2021, saat Siklon Tropis Seroja. *(Tab Peta dan kartu KPI)*
+6. **Suhu esok hari bisa diperkirakan lebih baik dari baseline, tetapi belum untuk hari terpanas.** RMSE model 1,13 °C, 19,4% lebih rendah dari baseline 1,41 °C. Pada hari-hari terpanas, prediksinya rata-rata 1,3 °C terlalu rendah. *(Tab Prediksi Suhu)*
+
+---
+
+## Etika Data dan UU PDP
+
+**Apakah ada data pribadi?** Tidak. Dataset hanya berisi waktu, nama dan koordinat ibu kota provinsi, serta nilai cuaca. Tidak ada data yang mengidentifikasi seseorang, baik data pribadi umum maupun spesifik seperti yang diatur UU No. 27 Tahun 2022 tentang Pelindungan Data Pribadi. Koordinatnya adalah titik pusat kota, bukan lokasi orang atau rumah.
+
+**Risiko yang mungkin muncul dan cara menguranginya:**
+
+| Risiko | Cara mengurangi |
+|--------|-----------------|
+| Data dianggap pengukuran resmi, padahal hasil reanalisis | Catatan di bagian bawah dashboard: bukan pengukuran langsung stasiun BMKG |
+| Satu titik ibu kota dianggap mewakili seluruh provinsi | Dijelaskan di dashboard dan di batasan data pada `data/README.md` |
+| Prediksi dipakai sebagai peringatan dini | Kelemahan model pada hari terpanas ditulis di tab Prediksi. Untuk keputusan keselamatan, gunakan informasi resmi BMKG |
+| Daerah tertentu dicap berbahaya dari angka saja | Narasi menjelaskan konteks, dan data lima tahun tidak dipakai untuk menyimpulkan tren iklim |
+| Data pengunjung dashboard | Aplikasi tidak meminta login atau data diri, dan statistik penggunaan Streamlit dinonaktifkan di `.streamlit/config.toml` |
+
+**Lisensi dan keamanan.** Data Open-Meteo berlisensi CC BY 4.0, dan sumbernya dicantumkan di dashboard, dataset, serta dokumentasi. Dataset bersifat publik, jadi aplikasi tidak memerlukan token, dan tidak ada token atau kata sandi yang disimpan di repositori.
+
+---
+
+## Pernyataan Penggunaan AI (AI Disclosure Statement)
+
+- **Apakah menggunakan AI (ChatGPT / Claude / GitHub Copilot / LLM lain)?** Ya
+- **Alat yang digunakan:** Claude (Claude Code), sebagai alat pendukung
+- **Yang dikerjakan tim:** menentukan topik, sumber data, pembagian peran, dan rencana pengerjaan; mengelola repositori dan branch protection; me-review dan me-merge pull request; mempublikasikan dataset di HuggingFace; serta men-deploy dashboard.
+- **Komponen yang dibantu AI:** penulisan kode, pengujian, dan penyusunan dokumentasi.
+- **Komitmen Tim:** Seluruh anggota tim memahami sepenuhnya kode yang diserahkan dan bertanggung jawab penuh atas integritas serta fungsionalitas aplikasi saat evaluasi/presentasi.
+
+---
+
+# Ketentuan Tugas dari Dosen
+
+Bagian di bawah ini berasal dari template [`UMM-GURU/tugas2-abd-2026`](https://github.com/UMM-GURU/tugas2-abd-2026) dan dipertahankan sebagai acuan.
 
 ## Informasi Umum
 
@@ -33,141 +191,6 @@ Template repositori tim untuk **Tugas 2** mata kuliah **Analisis Big Data** (S1 
 | **Phase 2: Data Pipeline dan Query Engine** | Pertemuan 10 | Pertemuan 11 | Integrasi DuckDB/Polars backend, skrip ekstraksi data dan caching efisien siap dihubungkan ke Streamlit. |
 | **Phase 3: Streamlit UI dan Deploy** | Pertemuan 11 | Pertemuan 12 | Prototype dashboard live di Streamlit Community Cloud, CI hijau di GitHub Actions, pengujian interaktivitas widget dan chart Plotly. |
 | **Final Release dan Presentasi** | Pertemuan 12 | Minggu 14 | Final deployment production, video demo 3–5 menit, penyelesaian laporan `README.md`. Presentasi tim bergiliran mulai Minggu 12/13, selesai paling lambat Minggu 14. |
-
----
-
-## Persiapan GitHub
-
-### 1. Fork Repositori Tugas (oleh satu anggota)
-
-Anggota yang berperan **Repo & Deploy Maintainer** melakukan fork repositori berikut ke akun GitHub-nya. Di repo milik akun pribadi, hanya pemilik yang bisa mengatur *Settings* (branch protection, GitHub Actions), jadi pemilik fork sebaiknya sekaligus Maintainer:
-
-https://github.com/UMM-GURU/tugas2-abd-2026
-
-1. Login ke GitHub dan buka repositori di atas.
-2. Klik tombol **Fork** di pojok kanan atas.
-3. Hasil fork akan berada di `https://github.com/USERNAME-MAINTAINER/tugas2-abd-2026`.
-
-### 2. Tambahkan Anggota Lain sebagai Collaborator
-
-Pada repositori hasil fork, buka **Settings → Collaborators → Add people**, lalu undang akun GitHub anggota lain. Setiap anggota wajib menerima undangan tersebut agar dapat melakukan push.
-
-### 3. Clone Repositori
-
-Setiap anggota melakukan clone repositori hasil fork milik ketua:
-
-```bash
-git clone https://github.com/USERNAME-MAINTAINER/tugas2-abd-2026.git
-cd tugas2-abd-2026
-```
-
-### 4. Isi `identitas.md`
-
-Isi nama, NIM, dan akun GitHub seluruh anggota pada file [`identitas.md`](identitas.md), lalu commit dan push sebagai commit pertama kelompok:
-
-```bash
-git add identitas.md
-git commit -m "Isi identitas kelompok"
-git push origin main
-```
-
-Kontribusi setiap anggota dinilai dari riwayat commit, jadi pastikan akun GitHub yang dicantumkan sama dengan akun yang digunakan untuk commit.
-
----
-
-## Anggota Kelompok dan Peran
-
-Identitas lengkap (nama, NIM, akun GitHub, peran) dicantumkan di [`identitas.md`](identitas.md). Setiap anggota memegang **satu peran**, dan peran itulah dasar nilai perorangan (lihat [Penilaian](#penilaian)).
-
-| No | Nama | Peran | Wilayah Kerja Utama |
-|:--:|------|-------|---------------------|
-| 1 | Alvian Farhat | **Data Backend + Repo & Deploy Maintainer** | `src/`, `tests/`, `scripts/`, `data/README.md`, dataset di HuggingFace Datasets, `.github/`, `Dockerfile`, `requirements.txt`, `README.md`, pengaturan repo dan Streamlit Community Cloud |
-| 2 | Alfito Afdhan Nugraha | **Aplikasi Frontend** | `app.py`, `pages/` (jika ada), `.streamlit/config.toml` |
-
-Kelompok 2 orang: salah satu anggota merangkap **Repo & Deploy Maintainer**.
-
----
-
-## Tautan Produk Data
-
-- **Live Dashboard (Streamlit Community Cloud):** `https://[nama-app].streamlit.app`
-- **Dataset Olahan (HuggingFace Datasets):** `https://huggingface.co/datasets/[username_hf]/[nama_dataset]`
-- **Video Demo (3–5 Menit):** `https://youtu.be/[video_id]` atau Google Drive Link
-
----
-
-## Prasyarat dan Menjalankan Dashboard Secara Lokal
-
-### 1. Menjalankan Langsung dengan Python (Lokal)
-```bash
-pip install -r requirements.txt
-streamlit run app.py
-```
-Akses dashboard di browser melalui: `http://localhost:8501`
-
-### 2. Menjalankan di Lingkungan Docker (bukti reprodusibilitas)
-```bash
-docker build -t bigdata-dashboard .
-docker run -p 8501:8501 bigdata-dashboard
-```
-
----
-
-## Deploy dan CI/CD
-
-Langkah lengkap ada di **[`docs/tutorial_deploy.md`](docs/tutorial_deploy.md)**. Ringkasnya:
-
-```text
-branch fitur ──PR──▶ GitHub Actions (lint + test) ──lolos + review──▶ merge ke main ──▶ Streamlit Community Cloud deploy otomatis
-                                                                                          │
-                                         dataset olahan (Parquet) di HuggingFace Datasets ┘  dibaca lewat hf://
-```
-
-Streamlit Community Cloud **tidak memakai Docker**: environment dibangun dari `requirements.txt` (dan `packages.txt` untuk paket sistem). `Dockerfile` tetap dipertahankan untuk menjalankan dashboard secara lokal dan dinilai sebagai bukti reprodusibilitas.
-
----
-
-## Struktur Folder Repositori
-
-```text
-.
-├── .github/
-│   ├── scripts/
-│   │   └── bangunkan_app.py     # Membuka dashboard agar tidak tidur (dipakai jaga_app_aktif.yml)
-│   └── workflows/
-│       ├── lint_check.yml       # CI GitHub Actions: compile, lint, test
-│       └── jaga_app_aktif.yml   # Cron setiap 6 jam: jaga dashboard Streamlit tetap aktif
-├── data/
-│   └── README.md                # Petunjuk pengunduhan dataset besar
-├── docs/
-│   ├── architecture.md          # Dokumen Pitch & Arsitektur Data Product (Phase 1)
-│   └── tutorial_deploy.md       # Tutorial deploy & CI/CD (Phase 3)
-├── src/
-│   └── queries.py               # Modul kueri DuckDB dan transformasi Polars
-├── tests/
-│   └── test_queries.py          # Test otomatis (pytest), dijalankan CI
-├── app.py                       # Skrip utama aplikasi Streamlit
-├── Dockerfile                   # Container untuk menjalankan lokal (bukan untuk deploy)
-├── identitas.md                 # Nama, NIM, akun GitHub, dan peran anggota
-├── requirements.txt             # Daftar pustaka Python (juga dipakai Streamlit Community Cloud)
-└── README.md                    # Laporan utama proyek tim
-```
-
----
-
-## Insight Utama
-
-Tuliskan minimal 5 temuan yang didukung data dari dashboard (satu butir per temuan, sebutkan angka/grafiknya).
-
-1. [Isi insight 1]
-
----
-
-## Etika Data dan UU PDP
-
-Jelaskan apakah dataset memuat data pribadi (UU No. 27 Tahun 2022 tentang Pelindungan Data Pribadi), risiko yang mungkin muncul dari dashboard, dan cara tim melindunginya (misalnya anonimisasi, agregasi per wilayah, tidak menampilkan baris individu).
-
-[Isi pembahasan etika data]
 
 ---
 
@@ -234,13 +257,3 @@ Kelompok 2 orang: anggota yang merangkap Maintainer dinilai dengan rata-rata rub
 - Kerjakan bertahap: commit sendiri yang hanya tersebar di kurang dari 3 hari mengurangi nilai peran 10 poin.
 - Akun GitHub di `identitas.md` harus sama dengan akun yang dipakai untuk commit, karena kontribusi dihitung dari riwayat commit. Pastikan email commit terhubung ke akun GitHub (*Settings → Emails*).
 - Baris `identitas.md` yang belum diisi nama dan NIM mengurangi 10 poin di tiap Sub-CPMK.
-
----
-
-## Pernyataan Penggunaan AI (AI Disclosure Statement)
-
-Wajib diisi oleh seluruh kelompok:
-- **Apakah menggunakan AI (ChatGPT / Claude / GitHub Copilot / LLM lain)?** [Ya / Tidak]
-- **Jika Ya, sebutkan alat yang digunakan:** [Sebutkan alat]
-- **Komponen mana yang dibantu AI:** [Misal: saran kueri SQL window function, perbaikan CSS layout]
-- **Komitmen Tim:** Seluruh anggota tim memahami sepenuhnya kode yang diserahkan dan bertanggung jawab penuh atas integritas serta fungsionalitas aplikasi saat evaluasi/presentasi.
