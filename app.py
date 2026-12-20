@@ -9,6 +9,7 @@ from datetime import date
 from pathlib import Path
 
 import duckdb
+import plotly.express as px
 import polars as pl
 import streamlit as st
 
@@ -27,13 +28,17 @@ PULAU = {
     "Maluku & Papua": ["maluku", "malut", "papua", "pabar", "pabarda", "papteng", "pappeg", "papsel"],
 }
 
-# Indikator yang bisa dipilih pengguna: label tampilan -> nama kolom di dataset
+# Indikator yang bisa dipilih pengguna: label tampilan -> nama kolom di data harian
 INDIKATOR = {
-    "Curah hujan (mm)": "curah_hujan_mm",
-    "Suhu (°C)": "suhu_c",
-    "Kelembapan (%)": "kelembapan_pct",
-    "Kecepatan angin (km/jam)": "kecepatan_angin_kmh",
+    "Curah hujan (mm/hari)": "hujan_mm",
+    "Suhu rata-rata (°C)": "suhu_rata",
+    "Kelembapan rata-rata (%)": "kelembapan_rata",
+    "Kecepatan angin maksimum (km/jam)": "angin_maks",
 }
+
+# Warna antarprovinsi, urutannya aman untuk buta warna
+WARNA_KATEGORI = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"]
+MAKS_BANDING = len(WARNA_KATEGORI)
 
 st.set_page_config(
     page_title="Cuaca Ekstrem Indonesia",
@@ -149,6 +154,10 @@ if df_harian.is_empty():
     st.warning("Tidak ada data untuk kombinasi filter ini. Ubah provinsi atau rentang tanggal di sidebar.")
     st.stop()
 
+def tampilkan(fig, tinggi: int = 420) -> None:
+    """Menampilkan grafik Plotly dengan format angka Indonesia dan ukuran yang seragam."""
+    fig.update_layout(height=tinggi, separators=",.", margin={"l": 10, "r": 10, "t": 60, "b": 10})
+    st.plotly_chart(fig, width="stretch")
 
 
 def angka(nilai: float, desimal: int = 0) -> str:
@@ -181,8 +190,57 @@ tab_tren, tab_ekstrem, tab_peta, tab_prediksi, tab_tabel = st.tabs(
 )
 
 with tab_tren:
-    st.subheader("Tren Suhu dan Curah Hujan")
-    st.info("Grafik tren harian/bulanan dan rata-rata bergerak akan ditampilkan di sini.")
+    st.subheader("Tren dari Waktu ke Waktu")
+    kolom = filter_aktif["indikator"]
+    kol_tampilan, kol_banding = st.columns([1, 2])
+    tampilan = kol_tampilan.selectbox(
+        "Tampilan",
+        ["Rata-rata 30 hari", "Rata-rata 7 hari", "Harian", "Rata-rata bulanan"],
+        help="Rata-rata 7 dan 30 hari menghaluskan naik turun harian agar pola musim lebih mudah dilihat.",
+    )
+    banding = kol_banding.multiselect(
+        f"Bandingkan provinsi (maksimal {MAKS_BANDING})",
+        options=filter_aktif["provinsi"],
+        max_selections=MAKS_BANDING,
+        placeholder="Kosong = rata-rata semua provinsi terpilih",
+    )
+
+    if banding:
+        df_tren = df_harian.filter(pl.col("provinsi").is_in(banding)).select("provinsi", "tanggal", kolom)
+    else:
+        df_tren = (
+            df_harian.group_by("tanggal")
+            .agg(pl.col(kolom).mean())
+            .with_columns(pl.lit(f"Rata-rata {len(filter_aktif['provinsi'])} provinsi").alias("provinsi"))
+        )
+
+    sumbu_y = kolom
+    if tampilan == "Rata-rata bulanan":
+        df_tren = df_tren.group_by("provinsi", pl.col("tanggal").dt.truncate("1mo")).agg(pl.col(kolom).mean())
+    elif tampilan != "Harian":
+        hari = 7 if "7" in tampilan else 30
+        df_tren = queries.hitung_moving_average_polars(df_tren, kolom, hari, by="provinsi")
+        sumbu_y = f"ma_{hari}d_{kolom}"
+    df_tren = df_tren.drop_nulls(sumbu_y).sort("provinsi", "tanggal")
+
+    if df_tren.is_empty():
+        st.info("Rentang tanggal terlalu pendek untuk rata-rata ini. Perpanjang rentang atau pilih tampilan Harian.")
+    else:
+        fig = px.line(
+            df_tren,
+            x="tanggal",
+            y=sumbu_y,
+            color="provinsi",
+            color_discrete_sequence=WARNA_KATEGORI,
+            category_orders={"provinsi": banding},
+            title=f"{label_indikator}: {tampilan.lower()}",
+            labels={"tanggal": "Tanggal", sumbu_y: label_indikator, "provinsi": "Provinsi"},
+            markers=tampilan == "Rata-rata bulanan",
+        )
+        fig.update_traces(line_width=2, hovertemplate="%{y:,.1f}")
+        fig.update_layout(hovermode="x unified", showlegend=bool(banding))
+        fig.update_xaxes(hoverformat="%d/%m/%Y")
+        tampilkan(fig)
 
 with tab_ekstrem:
     st.subheader("Kejadian Hujan Ekstrem dan Anomali")
