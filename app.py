@@ -312,7 +312,46 @@ with tab_ekstrem:
 
 with tab_peta:
     st.subheader("Sebaran per Provinsi")
-    st.info("Peta 38 ibu kota provinsi beserta nilai indikator cuaca akan ditampilkan di sini.")
+    df_peta = (
+        df_harian.group_by("provinsi", "kota", "lat", "lon")
+        .agg(
+            pl.col(filter_aktif["indikator"]).mean().alias("nilai"),
+            (pl.col("hujan_mm") > ambang_hujan).sum().alias("hari_ekstrem"),
+        )
+        # Ditambah 2 agar kota tanpa hari ekstrem tetap terlihat sebagai titik kecil
+        .with_columns((pl.col("hari_ekstrem") + 2).alias("ukuran"))
+        .sort("provinsi")
+    )
+    fig = px.scatter_map(
+        df_peta,
+        lat="lat",
+        lon="lon",
+        color="nilai",
+        size="ukuran",
+        size_max=26,
+        color_continuous_scale=SKALA_BIRU,
+        custom_data=["kota", "provinsi", "nilai", "hari_ekstrem"],
+        map_style="carto-positron",
+        center={"lat": -2.3, "lon": 118},
+        zoom=3.4,
+        title=f"{label_indikator} di ibu kota provinsi",
+        labels={"nilai": label_indikator},
+    )
+    fig.update_traces(
+        hovertemplate=(
+            "<b>%{customdata[0]}</b>, %{customdata[1]}<br>"
+            + label_indikator
+            + ": %{customdata[2]:,.1f}<br>Hari hujan ekstrem: %{customdata[3]}<extra></extra>"
+        )
+    )
+    fig.update_layout(
+        coloraxis_colorbar={"orientation": "h", "y": -0.02, "yanchor": "top", "thickness": 12, "title_side": "top"}
+    )
+    tampilkan(fig, tinggi=560)
+    st.caption(
+        "Warna menunjukkan rata-rata indikator pada rentang tanggal terpilih. "
+        f"Makin besar titik, makin banyak hari dengan hujan di atas {ambang_hujan} mm."
+    )
 
 with tab_prediksi:
     st.subheader("Prediksi Suhu Maksimum Esok Hari")
