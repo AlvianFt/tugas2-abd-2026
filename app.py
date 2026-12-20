@@ -4,10 +4,15 @@ Data: Open-Meteo Historical Weather API (reanalisis ERA5), per jam, 38 ibu kota 
 Data diolah oleh pipeline di scripts/ dan dibaca lewat fungsi kueri di src/.
 """
 
+import tempfile
 from datetime import date
+from pathlib import Path
 
+import duckdb
+import polars as pl
 import streamlit as st
 
+from src import queries
 from src.lokasi import LOKASI
 
 TANGGAL_AWAL = date(2020, 1, 1)
@@ -36,6 +41,34 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+
+
+
+# --- Koneksi dan caching ---
+# Data per jam tetap di Parquet, tidak dimuat utuh ke memori; yang disimpan di cache hanya hasil agregasi DuckDB per kombinasi filter.
+@st.cache_resource(show_spinner="Mengambil dataset dari HuggingFace...")
+def koneksi() -> duckdb.DuckDBPyConnection:
+    """Satu koneksi DuckDB yang dipakai bersama oleh semua sesi pengguna."""
+    # Kueri langsung ke hf:// perlu beberapa detik setiap kali karena file diperiksa ulang lewat internet.
+    # Karena itu dataset (sekitar 6 MB) disalin sekali ke disk server, lalu semua kueri membaca salinannya.
+    salinan = (Path(tempfile.mkdtemp(prefix="cuaca_")) / "cuaca").as_posix()
+    with queries.buat_koneksi() as sumber:
+        sumber.execute(
+            f"COPY (SELECT * FROM cuaca) TO '{salinan}' (FORMAT PARQUET, PARTITION_BY (tahun), COMPRESSION ZSTD)"
+        )
+    return queries.buat_koneksi(f"{salinan}/**/*.parquet")
+
+
+@st.cache_data(ttl=3600, max_entries=30, show_spinner="Memuat data harian...")
+def muat_harian(provinsi: tuple, mulai: date, akhir: date) -> pl.DataFrame:
+    # cursor() membuat koneksi turunan yang aman dipakai bersamaan oleh beberapa sesi
+    return queries.query_harian(koneksi().cursor(), provinsi, mulai, akhir)
+
+
+@st.cache_data(ttl=3600, max_entries=100, show_spinner="Menghitung ringkasan...")
+def muat_kpi(provinsi: tuple, mulai: date, akhir: date, ambang_hujan: int) -> dict:
+    return queries.query_kpi(koneksi().cursor(), provinsi, mulai, akhir, ambang_hujan)
+
 
 st.title("🌦️ Pemantauan Cuaca Ekstrem 38 Provinsi Indonesia")
 st.caption(
@@ -81,14 +114,15 @@ ambang_hujan = st.sidebar.slider(
     help="BMKG: hujan lebat 50–100 mm/hari, sangat lebat > 100 mm/hari, ekstrem > 150 mm/hari.",
 )
 
-# date_input mengembalikan satu tanggal selama pengguna baru memilih tanggal awal
-if isinstance(rentang_tanggal, tuple) and len(rentang_tanggal) == 2:
-    tanggal_mulai, tanggal_selesai = rentang_tanggal
-else:
-    tanggal_mulai = tanggal_selesai = rentang_tanggal[0] if isinstance(rentang_tanggal, tuple) else rentang_tanggal
+# date_input mengembalikan satu tanggal selama pengguna baru memilih tanggal awal, atau kosong bila dihapus
+if len(rentang_tanggal) != 2:
+    st.info("Pilih tanggal awal dan tanggal akhir di sidebar untuk menampilkan data.")
+    st.stop()
+tanggal_mulai, tanggal_selesai = rentang_tanggal
 
 filter_aktif = {
-    "provinsi": [nama_provinsi[kode] for kode in provinsi_terpilih],
+    # Diurutkan agar pilihan yang sama selalu memakai cache yang sama
+    "provinsi": tuple(sorted(nama_provinsi[kode] for kode in provinsi_terpilih)),
     "tanggal_mulai": tanggal_mulai,
     "tanggal_selesai": tanggal_selesai,
     "indikator": INDIKATOR[label_indikator],
@@ -99,12 +133,47 @@ st.sidebar.caption(
     f"{len(provinsi_terpilih)} provinsi · {tanggal_mulai:%d/%m/%Y} – {tanggal_selesai:%d/%m/%Y}"
 )
 
-# --- Kartu KPI (diisi setelah kueri backend tersedia) ---
+# --- Data sesuai filter ---
+if not filter_aktif["provinsi"]:
+    st.warning("Belum ada provinsi yang dipilih. Pilih minimal satu provinsi di sidebar.")
+    st.stop()
+
+try:
+    df_harian = muat_harian(filter_aktif["provinsi"], tanggal_mulai, tanggal_selesai)
+    kpi = muat_kpi(filter_aktif["provinsi"], tanggal_mulai, tanggal_selesai, ambang_hujan)
+except duckdb.Error:
+    st.error("Dataset di HuggingFace belum bisa dibaca. Periksa koneksi internet, lalu muat ulang halaman.")
+    st.stop()
+
+if df_harian.is_empty():
+    st.warning("Tidak ada data untuk kombinasi filter ini. Ubah provinsi atau rentang tanggal di sidebar.")
+    st.stop()
+
+
+
+def angka(nilai: float, desimal: int = 0) -> str:
+    """Format angka Indonesia: titik untuk ribuan, koma untuk desimal."""
+    return f"{nilai:,.{desimal}f}".translate(str.maketrans(",.", ".,"))
+
+
+# --- Kartu KPI ---
 kpi_1, kpi_2, kpi_3, kpi_4 = st.columns(4)
-kpi_1.metric("Hujan harian tertinggi", "–")
-kpi_2.metric("Suhu tertinggi", "–")
-kpi_3.metric("Hari hujan ekstrem", "–")
-kpi_4.metric("Provinsi dipilih", f"{len(provinsi_terpilih)} dari 38")
+with kpi_1:
+    st.metric("Hujan harian tertinggi", f"{angka(kpi['hujan_harian_maks'], 1)} mm")
+    st.caption(f"{kpi['kota_hujan_maks']}, {kpi['tanggal_hujan_maks']:%d/%m/%Y}")
+with kpi_2:
+    st.metric("Suhu tertinggi", f"{angka(kpi['suhu_maks'], 1)} °C")
+    st.caption(f"{kpi['kota_suhu_maks']}, {kpi['tanggal_suhu_maks']:%d/%m/%Y}")
+with kpi_3:
+    st.metric(
+        "Hari hujan ekstrem",
+        angka(kpi["hari_ekstrem"]),
+        help="Dihitung per kota: dua kota yang melewati ambang pada tanggal yang sama dihitung dua hari.",
+    )
+    st.caption(f"Hujan di atas {ambang_hujan} mm/hari")
+with kpi_4:
+    st.metric("Provinsi dipilih", f"{len(provinsi_terpilih)} dari 38")
+    st.caption(f"Dari {angka(kpi['total_baris_jam'])} data per jam")
 
 # --- Tab utama ---
 tab_tren, tab_ekstrem, tab_peta, tab_prediksi, tab_tabel = st.tabs(
@@ -129,7 +198,26 @@ with tab_prediksi:
 
 with tab_tabel:
     st.subheader("Data Terfilter")
-    st.info("Tabel data sesuai filter dan tombol unduh akan ditampilkan di sini.")
+    st.caption(f"{angka(df_harian.height)} baris harian sesuai filter")
+    st.dataframe(
+        df_harian.select(
+            "tanggal", "provinsi", "kota", "hujan_mm", "kategori_hujan",
+            "suhu_rata", "suhu_maks", "suhu_min", "kelembapan_rata", "angin_maks",
+        ),
+        hide_index=True,
+        column_config={
+            "tanggal": st.column_config.DateColumn("Tanggal", format="DD/MM/YYYY"),
+            "provinsi": "Provinsi",
+            "kota": "Kota",
+            "hujan_mm": "Hujan (mm)",
+            "kategori_hujan": "Kategori hujan",
+            "suhu_rata": "Suhu rata-rata (°C)",
+            "suhu_maks": "Suhu maks (°C)",
+            "suhu_min": "Suhu min (°C)",
+            "kelembapan_rata": "Kelembapan (%)",
+            "angin_maks": "Angin maks (km/jam)",
+        },
+    )
 
 st.divider()
 st.caption(
