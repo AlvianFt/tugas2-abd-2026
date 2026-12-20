@@ -9,6 +9,7 @@ from datetime import date
 from pathlib import Path
 
 import duckdb
+import plotly.express as px
 import polars as pl
 import streamlit as st
 
@@ -27,13 +28,22 @@ PULAU = {
     "Maluku & Papua": ["maluku", "malut", "papua", "pabar", "pabarda", "papteng", "pappeg", "papsel"],
 }
 
-# Indikator yang bisa dipilih pengguna: label tampilan -> nama kolom di dataset
+# Indikator yang bisa dipilih pengguna: label tampilan -> nama kolom di data harian
 INDIKATOR = {
-    "Curah hujan (mm)": "curah_hujan_mm",
-    "Suhu (°C)": "suhu_c",
-    "Kelembapan (%)": "kelembapan_pct",
-    "Kecepatan angin (km/jam)": "kecepatan_angin_kmh",
+    "Curah hujan (mm/hari)": "hujan_mm",
+    "Suhu rata-rata (°C)": "suhu_rata",
+    "Kelembapan rata-rata (%)": "kelembapan_rata",
+    "Kecepatan angin maksimum (km/jam)": "angin_maks",
 }
+
+# Warna antarprovinsi, urutannya aman untuk buta warna
+WARNA_KATEGORI = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"]
+MAKS_BANDING = len(WARNA_KATEGORI)
+# Kategori hujan BMKG dari ringan ke berat: biru makin gelap
+WARNA_HUJAN = dict(zip(queries.URUTAN_KATEGORI[1:], ["#84b9f3", "#257de0", "#0e3d7e"]))
+# Skala nilai rendah ke tinggi untuk heatmap dan peta
+SKALA_BIRU = ["#cce3fd", "#84b9f3", "#338ced", "#1b64be", "#0e3d7e"]
+BULAN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
 
 st.set_page_config(
     page_title="Cuaca Ekstrem Indonesia",
@@ -49,6 +59,10 @@ st.set_page_config(
 @st.cache_resource(show_spinner="Mengambil dataset dari HuggingFace...")
 def koneksi() -> duckdb.DuckDBPyConnection:
     """Satu koneksi DuckDB yang dipakai bersama oleh semua sesi pengguna."""
+    # Polars harus dipakai sekali sebelum DuckDB. Tanpa ini server bisa mati (segmentation fault) bila
+    # halaman ditutup saat data pertama dimuat, lalu sesi berikutnya memakai Polars di thread lain.
+    pl.DataFrame({"a": [1]}).lazy().select(pl.col("a").sum()).collect()
+
     # Kueri langsung ke hf:// perlu beberapa detik setiap kali karena file diperiksa ulang lewat internet.
     # Karena itu dataset (sekitar 6 MB) disalin sekali ke disk server, lalu semua kueri membaca salinannya.
     salinan = (Path(tempfile.mkdtemp(prefix="cuaca_")) / "cuaca").as_posix()
@@ -68,6 +82,16 @@ def muat_harian(provinsi: tuple, mulai: date, akhir: date) -> pl.DataFrame:
 @st.cache_data(ttl=3600, max_entries=100, show_spinner="Menghitung ringkasan...")
 def muat_kpi(provinsi: tuple, mulai: date, akhir: date, ambang_hujan: int) -> dict:
     return queries.query_kpi(koneksi().cursor(), provinsi, mulai, akhir, ambang_hujan)
+
+
+@st.cache_data(ttl=3600, max_entries=30, show_spinner="Menghitung kategori hujan...")
+def muat_kategori_hujan(provinsi: tuple, mulai: date, akhir: date) -> pl.DataFrame:
+    return queries.query_kategori_hujan(koneksi().cursor(), provinsi, mulai, akhir)
+
+
+@st.cache_data(ttl=3600, max_entries=30, show_spinner="Menghitung data bulanan...")
+def muat_bulanan(provinsi: tuple, mulai: date, akhir: date) -> pl.DataFrame:
+    return queries.query_bulanan(koneksi().cursor(), provinsi, mulai, akhir)
 
 
 st.title("🌦️ Pemantauan Cuaca Ekstrem 38 Provinsi Indonesia")
@@ -149,6 +173,10 @@ if df_harian.is_empty():
     st.warning("Tidak ada data untuk kombinasi filter ini. Ubah provinsi atau rentang tanggal di sidebar.")
     st.stop()
 
+def tampilkan(fig, tinggi: int = 420) -> None:
+    """Menampilkan grafik Plotly dengan format angka Indonesia dan ukuran yang seragam."""
+    fig.update_layout(height=tinggi, separators=",.", margin={"l": 10, "r": 10, "t": 60, "b": 10})
+    st.plotly_chart(fig, width="stretch")
 
 
 def angka(nilai: float, desimal: int = 0) -> str:
@@ -181,16 +209,153 @@ tab_tren, tab_ekstrem, tab_peta, tab_prediksi, tab_tabel = st.tabs(
 )
 
 with tab_tren:
-    st.subheader("Tren Suhu dan Curah Hujan")
-    st.info("Grafik tren harian/bulanan dan rata-rata bergerak akan ditampilkan di sini.")
+    st.subheader("Tren dari Waktu ke Waktu")
+    kolom = filter_aktif["indikator"]
+    kol_tampilan, kol_banding = st.columns([1, 2])
+    tampilan = kol_tampilan.selectbox(
+        "Tampilan",
+        ["Rata-rata 30 hari", "Rata-rata 7 hari", "Harian", "Rata-rata bulanan"],
+        help="Rata-rata 7 dan 30 hari menghaluskan naik turun harian agar pola musim lebih mudah dilihat.",
+    )
+    banding = kol_banding.multiselect(
+        f"Bandingkan provinsi (maksimal {MAKS_BANDING})",
+        options=filter_aktif["provinsi"],
+        max_selections=MAKS_BANDING,
+        placeholder="Kosong = rata-rata semua provinsi terpilih",
+    )
+
+    if banding:
+        df_tren = df_harian.filter(pl.col("provinsi").is_in(banding)).select("provinsi", "tanggal", kolom)
+    else:
+        df_tren = (
+            df_harian.group_by("tanggal")
+            .agg(pl.col(kolom).mean())
+            .with_columns(pl.lit(f"Rata-rata {len(filter_aktif['provinsi'])} provinsi").alias("provinsi"))
+        )
+
+    sumbu_y = kolom
+    if tampilan == "Rata-rata bulanan":
+        df_tren = df_tren.group_by("provinsi", pl.col("tanggal").dt.truncate("1mo")).agg(pl.col(kolom).mean())
+    elif tampilan != "Harian":
+        hari = 7 if "7" in tampilan else 30
+        df_tren = queries.hitung_moving_average_polars(df_tren, kolom, hari, by="provinsi")
+        sumbu_y = f"ma_{hari}d_{kolom}"
+    df_tren = df_tren.drop_nulls(sumbu_y).sort("provinsi", "tanggal")
+
+    if df_tren.is_empty():
+        st.info("Rentang tanggal terlalu pendek untuk rata-rata ini. Perpanjang rentang atau pilih tampilan Harian.")
+    else:
+        fig = px.line(
+            df_tren,
+            x="tanggal",
+            y=sumbu_y,
+            color="provinsi",
+            color_discrete_sequence=WARNA_KATEGORI,
+            category_orders={"provinsi": banding},
+            title=f"{label_indikator}: {tampilan.lower()}",
+            labels={"tanggal": "Tanggal", sumbu_y: label_indikator, "provinsi": "Provinsi"},
+            markers=tampilan == "Rata-rata bulanan",
+        )
+        fig.update_traces(line_width=2, hovertemplate="%{y:,.1f}")
+        fig.update_layout(hovermode="x unified", showlegend=bool(banding))
+        fig.update_xaxes(hoverformat="%d/%m/%Y")
+        tampilkan(fig)
 
 with tab_ekstrem:
     st.subheader("Kejadian Hujan Ekstrem dan Anomali")
-    st.info("Distribusi kategori hujan BMKG, heatmap bulan × provinsi, dan anomali akan ditampilkan di sini.")
+    df_kategori = muat_kategori_hujan(filter_aktif["provinsi"], tanggal_mulai, tanggal_selesai).filter(
+        pl.col("kategori_hujan") != queries.URUTAN_KATEGORI[0]
+    )
+    if df_kategori.is_empty():
+        st.info("Tidak ada hari dengan hujan lebat (50 mm/hari atau lebih) pada filter ini.")
+    else:
+        urutan = df_kategori.group_by("provinsi").agg(pl.col("jumlah_hari").sum()).sort("jumlah_hari", "provinsi")
+        fig = px.bar(
+            df_kategori,
+            x="jumlah_hari",
+            y="provinsi",
+            color="kategori_hujan",
+            orientation="h",
+            color_discrete_map=WARNA_HUJAN,
+            category_orders={"kategori_hujan": list(WARNA_HUJAN), "provinsi": urutan["provinsi"].to_list()[::-1]},
+            title="Jumlah hari hujan lebat per provinsi menurut kategori BMKG (mm/hari)",
+            labels={"jumlah_hari": "Jumlah hari", "provinsi": "Provinsi", "kategori_hujan": "Kategori"},
+        )
+        fig.update_traces(marker_line={"color": "white", "width": 1})
+        fig.update_layout(legend={"orientation": "h", "y": 1, "yanchor": "bottom", "x": 0, "title": None}, bargap=0.25)
+        fig.update_yaxes(title=None, dtick=1)
+        tampilkan(fig, tinggi=160 + 22 * urutan.height)
+        tanpa_lebat = len(filter_aktif["provinsi"]) - urutan.height
+        if tanpa_lebat:
+            st.caption(f"{tanpa_lebat} provinsi lain tidak mencatat hari hujan lebat pada filter ini.")
+
+    df_pivot = queries.pivot_bulan_provinsi_polars(
+        muat_bulanan(filter_aktif["provinsi"], tanggal_mulai, tanggal_selesai)
+    )
+    # Provinsi diurutkan dari barat ke timur mengikuti daftar pulau, agar pola musim antarwilayah terlihat
+    urutan_barat_timur = [nama_provinsi[kode] for daftar in PULAU.values() for kode in daftar]
+    df_pivot = df_pivot.sort(pl.col("provinsi").replace_strict(urutan_barat_timur, range(len(urutan_barat_timur))))
+    kolom_bulan = [k for k in df_pivot.columns if k != "provinsi"]
+    fig = px.imshow(
+        df_pivot.select(kolom_bulan).to_numpy(),
+        x=[BULAN[int(k) - 1] for k in kolom_bulan],
+        y=df_pivot["provinsi"].to_list(),
+        color_continuous_scale=SKALA_BIRU,
+        zmin=0,
+        aspect="auto",
+        title="Rata-rata curah hujan per bulan kalender",
+        labels={"x": "Bulan", "y": "Provinsi", "color": "mm/bulan"},
+    )
+    fig.update_traces(xgap=2, ygap=2, hovertemplate="%{y}, %{x}<br>%{z:,.0f} mm/bulan<extra></extra>")
+    fig.update_yaxes(title=None, dtick=1)
+    tampilkan(fig, tinggi=160 + 22 * df_pivot.height)
+    st.caption(
+        "Provinsi diurutkan dari barat ke timur. Bulan yang hanya sebagian masuk rentang tanggal "
+        "akan terlihat lebih kering dari sebenarnya."
+    )
 
 with tab_peta:
     st.subheader("Sebaran per Provinsi")
-    st.info("Peta 38 ibu kota provinsi beserta nilai indikator cuaca akan ditampilkan di sini.")
+    df_peta = (
+        df_harian.group_by("provinsi", "kota", "lat", "lon")
+        .agg(
+            pl.col(filter_aktif["indikator"]).mean().alias("nilai"),
+            (pl.col("hujan_mm") > ambang_hujan).sum().alias("hari_ekstrem"),
+        )
+        # Ditambah 2 agar kota tanpa hari ekstrem tetap terlihat sebagai titik kecil
+        .with_columns((pl.col("hari_ekstrem") + 2).alias("ukuran"))
+        .sort("provinsi")
+    )
+    fig = px.scatter_map(
+        df_peta,
+        lat="lat",
+        lon="lon",
+        color="nilai",
+        size="ukuran",
+        size_max=26,
+        color_continuous_scale=SKALA_BIRU,
+        custom_data=["kota", "provinsi", "nilai", "hari_ekstrem"],
+        map_style="carto-positron",
+        center={"lat": -2.3, "lon": 118},
+        zoom=3.4,
+        title=f"{label_indikator} di ibu kota provinsi",
+        labels={"nilai": label_indikator},
+    )
+    fig.update_traces(
+        hovertemplate=(
+            "<b>%{customdata[0]}</b>, %{customdata[1]}<br>"
+            + label_indikator
+            + ": %{customdata[2]:,.1f}<br>Hari hujan ekstrem: %{customdata[3]}<extra></extra>"
+        )
+    )
+    fig.update_layout(
+        coloraxis_colorbar={"orientation": "h", "y": -0.02, "yanchor": "top", "thickness": 12, "title_side": "top"}
+    )
+    tampilkan(fig, tinggi=560)
+    st.caption(
+        "Warna menunjukkan rata-rata indikator pada rentang tanggal terpilih. "
+        f"Makin besar titik, makin banyak hari dengan hujan di atas {ambang_hujan} mm."
+    )
 
 with tab_prediksi:
     st.subheader("Prediksi Suhu Maksimum Esok Hari")
