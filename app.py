@@ -41,6 +41,8 @@ INDIKATOR = {
 # Warna antarprovinsi, urutannya aman untuk buta warna
 WARNA_KATEGORI = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"]
 MAKS_BANDING = len(WARNA_KATEGORI)
+# Tabel hanya cuplikan agar halaman ringan; data lengkap tersedia lewat tombol unduh
+MAKS_BARIS_TABEL = 1000
 # Kategori hujan BMKG dari ringan ke berat: biru makin gelap
 WARNA_HUJAN = dict(zip(queries.URUTAN_KATEGORI[1:], ["#84b9f3", "#257de0", "#0e3d7e"]))
 # Skala nilai rendah ke tinggi untuk heatmap dan peta
@@ -75,7 +77,10 @@ def koneksi() -> duckdb.DuckDBPyConnection:
     return queries.buat_koneksi(f"{salinan}/**/*.parquet")
 
 
-@st.cache_data(ttl=3600, max_entries=30, show_spinner="Memuat data harian...")
+# cache_resource memakai satu DataFrame bersama untuk semua sesi. Dengan cache_data setiap sesi mendapat salinan
+# sendiri (sampai 69 ribu baris), sehingga memori 1 GB di Streamlit Cloud habis setelah sekitar 30 sesi.
+# Aman karena operasi Polars di bawah selalu menghasilkan DataFrame baru, tidak mengubah yang ada di cache.
+@st.cache_resource(ttl=3600, max_entries=10, show_spinner="Memuat data harian...")
 def muat_harian(provinsi: tuple, mulai: date, akhir: date) -> pl.DataFrame:
     # cursor() membuat koneksi turunan yang aman dipakai bersamaan oleh beberapa sesi
     return queries.query_harian(koneksi().cursor(), provinsi, mulai, akhir)
@@ -501,7 +506,10 @@ with tab_prediksi:
 
 with tab_tabel:
     st.subheader("Data Terfilter")
-    st.caption(f"{angka(df_harian.height)} baris harian sesuai filter")
+    keterangan = f"{angka(df_harian.height)} baris harian sesuai filter."
+    if df_harian.height > MAKS_BARIS_TABEL:
+        keterangan += f" Tabel menampilkan {angka(MAKS_BARIS_TABEL)} baris pertama, unduh CSV untuk data lengkap."
+    st.caption(keterangan)
     df_tabel = df_harian.select(
         "tanggal", "provinsi", "kota", "hujan_mm", "kategori_hujan",
         "suhu_rata", "suhu_maks", "suhu_min", "kelembapan_rata", "angin_maks",
@@ -516,7 +524,7 @@ with tab_tabel:
         on_click="ignore",
     )
     st.dataframe(
-        df_tabel,
+        df_tabel.head(MAKS_BARIS_TABEL),
         hide_index=True,
         column_config={
             "tanggal": st.column_config.DateColumn("Tanggal", format="DD/MM/YYYY"),
