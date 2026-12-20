@@ -10,6 +10,7 @@ from pathlib import Path
 
 import duckdb
 import plotly.express as px
+import plotly.graph_objects as go
 import polars as pl
 import streamlit as st
 
@@ -92,6 +93,28 @@ def muat_kategori_hujan(provinsi: tuple, mulai: date, akhir: date) -> pl.DataFra
 @st.cache_data(ttl=3600, max_entries=30, show_spinner="Menghitung data bulanan...")
 def muat_bulanan(provinsi: tuple, mulai: date, akhir: date) -> pl.DataFrame:
     return queries.query_bulanan(koneksi().cursor(), provinsi, mulai, akhir)
+
+
+@st.cache_data(ttl=3600, max_entries=30, show_spinner="Menghitung anomali suhu...")
+def ringkas_suhu(provinsi: tuple, mulai: date, akhir: date) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """Kuartil suhu maksimum per provinsi dan daftar hari anomalinya menurut metode IQR.
+
+    Hanya ringkasan ini yang dikirim ke browser, bukan puluhan ribu titik data harian.
+    """
+    df = queries.deteksi_anomali_iqr_polars(muat_harian(provinsi, mulai, akhir), "suhu_maks")
+    normal = pl.col("suhu_maks").filter(~pl.col("is_outlier"))
+    kuartil = (
+        df.group_by("provinsi")
+        .agg(
+            normal.min().alias("bawah"),
+            pl.col("suhu_maks").quantile(0.25).alias("q1"),
+            pl.col("suhu_maks").median().alias("median"),
+            pl.col("suhu_maks").quantile(0.75).alias("q3"),
+            normal.max().alias("atas"),
+        )
+        .sort("median", "provinsi")
+    )
+    return kuartil, df.filter(pl.col("is_outlier")).select("provinsi", "kota", "tanggal", "suhu_maks")
 
 
 st.title("🌦️ Pemantauan Cuaca Ekstrem 38 Provinsi Indonesia")
@@ -314,6 +337,42 @@ with tab_ekstrem:
         "akan terlihat lebih kering dari sebenarnya."
     )
 
+    df_kuartil, df_anomali = ringkas_suhu(filter_aktif["provinsi"], tanggal_mulai, tanggal_selesai)
+    fig = go.Figure()
+    fig.add_box(
+        y=df_kuartil["provinsi"],
+        lowerfence=df_kuartil["bawah"],
+        q1=df_kuartil["q1"],
+        median=df_kuartil["median"],
+        q3=df_kuartil["q3"],
+        upperfence=df_kuartil["atas"],
+        orientation="h",
+        name="Sebaran normal",
+        line={"color": WARNA_KATEGORI[0], "width": 1.5},
+    )
+    fig.add_scatter(
+        x=df_anomali["suhu_maks"],
+        y=df_anomali["provinsi"],
+        mode="markers",
+        name="Hari anomali",
+        marker={"color": WARNA_KATEGORI[1], "size": 6, "opacity": 0.6},
+        customdata=df_anomali.select("kota", pl.col("tanggal").dt.strftime("%d/%m/%Y")).rows(),
+        hovertemplate="%{customdata[0]}, %{customdata[1]}<br>%{x:,.1f} °C<extra></extra>",
+    )
+    fig.update_layout(
+        title="Sebaran suhu maksimum harian dan hari anomali",
+        legend={"orientation": "h", "y": 1, "yanchor": "bottom", "x": 0},
+    )
+    fig.update_xaxes(title="Suhu maksimum harian (°C)")
+    fig.update_yaxes(
+        dtick=1, categoryorder="array", categoryarray=df_kuartil["provinsi"].to_list(), showgrid=False
+    )
+    tampilkan(fig, tinggi=160 + 22 * df_kuartil.height)
+    st.caption(
+        f"Ditemukan {angka(df_anomali.height)} hari anomali. Hari disebut anomali bila suhunya lebih dari 1,5 kali "
+        "rentang antarkuartil (IQR) di luar kotak. Batasnya dihitung per kota, jadi menyesuaikan iklim setempat."
+    )
+
 with tab_peta:
     st.subheader("Sebaran per Provinsi")
     df_peta = (
@@ -364,11 +423,21 @@ with tab_prediksi:
 with tab_tabel:
     st.subheader("Data Terfilter")
     st.caption(f"{angka(df_harian.height)} baris harian sesuai filter")
+    df_tabel = df_harian.select(
+        "tanggal", "provinsi", "kota", "hujan_mm", "kategori_hujan",
+        "suhu_rata", "suhu_maks", "suhu_min", "kelembapan_rata", "angin_maks",
+    )
+    st.download_button(
+        "Unduh CSV",
+        # Dipanggil hanya saat tombol diklik; BOM membuat Excel membaca huruf dengan benar
+        data=lambda: df_tabel.write_csv(include_bom=True).encode("utf-8"),
+        file_name=f"cuaca_harian_{tanggal_mulai}_{tanggal_selesai}.csv",
+        mime="text/csv",
+        icon=":material/download:",
+        on_click="ignore",
+    )
     st.dataframe(
-        df_harian.select(
-            "tanggal", "provinsi", "kota", "hujan_mm", "kategori_hujan",
-            "suhu_rata", "suhu_maks", "suhu_min", "kelembapan_rata", "angin_maks",
-        ),
+        df_tabel,
         hide_index=True,
         column_config={
             "tanggal": st.column_config.DateColumn("Tanggal", format="DD/MM/YYYY"),
