@@ -39,6 +39,8 @@ INDIKATOR = {
 # Warna antarprovinsi, urutannya aman untuk buta warna
 WARNA_KATEGORI = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"]
 MAKS_BANDING = len(WARNA_KATEGORI)
+# Kategori hujan BMKG dari ringan ke berat: biru makin gelap
+WARNA_HUJAN = dict(zip(queries.URUTAN_KATEGORI[1:], ["#84b9f3", "#257de0", "#0e3d7e"]))
 
 st.set_page_config(
     page_title="Cuaca Ekstrem Indonesia",
@@ -73,6 +75,11 @@ def muat_harian(provinsi: tuple, mulai: date, akhir: date) -> pl.DataFrame:
 @st.cache_data(ttl=3600, max_entries=100, show_spinner="Menghitung ringkasan...")
 def muat_kpi(provinsi: tuple, mulai: date, akhir: date, ambang_hujan: int) -> dict:
     return queries.query_kpi(koneksi().cursor(), provinsi, mulai, akhir, ambang_hujan)
+
+
+@st.cache_data(ttl=3600, max_entries=30, show_spinner="Menghitung kategori hujan...")
+def muat_kategori_hujan(provinsi: tuple, mulai: date, akhir: date) -> pl.DataFrame:
+    return queries.query_kategori_hujan(koneksi().cursor(), provinsi, mulai, akhir)
 
 
 st.title("🌦️ Pemantauan Cuaca Ekstrem 38 Provinsi Indonesia")
@@ -244,7 +251,31 @@ with tab_tren:
 
 with tab_ekstrem:
     st.subheader("Kejadian Hujan Ekstrem dan Anomali")
-    st.info("Distribusi kategori hujan BMKG, heatmap bulan × provinsi, dan anomali akan ditampilkan di sini.")
+    df_kategori = muat_kategori_hujan(filter_aktif["provinsi"], tanggal_mulai, tanggal_selesai).filter(
+        pl.col("kategori_hujan") != queries.URUTAN_KATEGORI[0]
+    )
+    if df_kategori.is_empty():
+        st.info("Tidak ada hari dengan hujan lebat (50 mm/hari atau lebih) pada filter ini.")
+    else:
+        urutan = df_kategori.group_by("provinsi").agg(pl.col("jumlah_hari").sum()).sort("jumlah_hari", "provinsi")
+        fig = px.bar(
+            df_kategori,
+            x="jumlah_hari",
+            y="provinsi",
+            color="kategori_hujan",
+            orientation="h",
+            color_discrete_map=WARNA_HUJAN,
+            category_orders={"kategori_hujan": list(WARNA_HUJAN), "provinsi": urutan["provinsi"].to_list()[::-1]},
+            title="Jumlah hari hujan lebat per provinsi menurut kategori BMKG (mm/hari)",
+            labels={"jumlah_hari": "Jumlah hari", "provinsi": "Provinsi", "kategori_hujan": "Kategori"},
+        )
+        fig.update_traces(marker_line={"color": "white", "width": 1})
+        fig.update_layout(legend={"orientation": "h", "y": 1, "yanchor": "bottom", "x": 0, "title": None}, bargap=0.25)
+        fig.update_yaxes(title=None, dtick=1)
+        tampilkan(fig, tinggi=160 + 22 * urutan.height)
+        tanpa_lebat = len(filter_aktif["provinsi"]) - urutan.height
+        if tanpa_lebat:
+            st.caption(f"{tanpa_lebat} provinsi lain tidak mencatat hari hujan lebat pada filter ini.")
 
 with tab_peta:
     st.subheader("Sebaran per Provinsi")
