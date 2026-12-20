@@ -8,7 +8,7 @@ agar pelatihan hemat memori.
 
 import math
 from datetime import date
-from typing import Tuple
+from typing import Optional, Tuple
 
 import polars as pl
 from sklearn.ensemble import HistGradientBoostingRegressor
@@ -83,4 +83,25 @@ def prediksi(model: HistGradientBoostingRegressor, df_fitur: pl.DataFrame) -> pl
         pl.col(TARGET).alias("aktual"),
         pl.Series("prediksi", hasil).round(2),
         pl.col("suhu_maks_lag1").alias("baseline"),
+    )
+
+
+def hitung_metrik(df_prediksi: pl.DataFrame, per: Optional[str] = None) -> pl.DataFrame:
+    """RMSE dan MAE model serta baseline, keseluruhan atau per nilai kolom `per` (misal "provinsi").
+
+    `perbaikan_pct` adalah penurunan RMSE terhadap baseline; nilai negatif berarti model lebih buruk.
+    """
+    galat_model = pl.col("prediksi") - pl.col("aktual")
+    galat_baseline = pl.col("baseline") - pl.col("aktual")
+    metrik = [
+        pl.len().alias("jumlah_hari"),
+        (galat_model**2).mean().sqrt().alias("rmse_model"),
+        (galat_baseline**2).mean().sqrt().alias("rmse_baseline"),
+        galat_model.abs().mean().alias("mae_model"),
+        galat_baseline.abs().mean().alias("mae_baseline"),
+    ]
+    hasil = df_prediksi.group_by(per).agg(metrik).sort(per) if per else df_prediksi.select(metrik)
+    return hasil.with_columns(
+        (100 * (1 - pl.col("rmse_model") / pl.col("rmse_baseline"))).round(1).alias("perbaikan_pct"),
+        pl.col("rmse_model", "rmse_baseline", "mae_model", "mae_baseline").round(3),
     )

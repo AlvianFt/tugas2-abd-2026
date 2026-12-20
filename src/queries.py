@@ -17,6 +17,12 @@ import polars as pl
 SUMBER_HF = "hf://datasets/Alv5/cuaca-ekstrem-indonesia/cuaca/**/*.parquet"
 SUMBER_DEFAULT = os.environ.get("CUACA_PARQUET", SUMBER_HF)
 
+# Prediksi suhu maksimum 2024 hasil scripts/latih_model.py; data lokal lewat PREDIKSI_PARQUET
+SUMBER_PREDIKSI = os.environ.get(
+    "PREDIKSI_PARQUET",
+    "hf://datasets/Alv5/cuaca-ekstrem-indonesia/prediksi/prediksi_suhu.parquet",
+)
+
 # Ambang bawaan hari hujan ekstrem (mm/hari); pengguna dapat mengubahnya lewat slider dashboard
 AMBANG_HUJAN = 100
 
@@ -267,6 +273,17 @@ def query_tren_tahunan(
         ORDER BY tahun
     """
     return _ke_polars(con, sql, params + [ambang_hujan])
+
+
+def query_prediksi(
+    con,
+    provinsi: Optional[Sequence[str]] = None,
+    sumber: str = SUMBER_PREDIKSI,
+) -> pl.DataFrame:
+    """Suhu maksimum aktual, prediksi model, dan baseline per kota per hari pada data uji 2024."""
+    where, params = _filter(provinsi)
+    sql = f"SELECT * FROM read_parquet(?) {where} ORDER BY kode, tanggal"
+    return _ke_polars(con, sql, [sumber] + params)
 
 
 # ---------------------------------------------------------------------------
