@@ -16,6 +16,7 @@ import streamlit as st
 
 from src import queries
 from src.lokasi import LOKASI
+from src.model import hitung_metrik
 
 TANGGAL_AWAL = date(2020, 1, 1)
 TANGGAL_AKHIR = date(2024, 12, 31)
@@ -115,6 +116,12 @@ def ringkas_suhu(provinsi: tuple, mulai: date, akhir: date) -> tuple[pl.DataFram
         .sort("median", "provinsi")
     )
     return kuartil, df.filter(pl.col("is_outlier")).select("provinsi", "kota", "tanggal", "suhu_maks")
+
+
+@st.cache_data(ttl=3600, show_spinner="Memuat hasil prediksi...")
+def muat_prediksi() -> pl.DataFrame:
+    # Dimuat sekali untuk semua provinsi (sekitar 14 ribu baris) agar ganti provinsi tidak mengunduh ulang
+    return queries.query_prediksi(koneksi().cursor())
 
 
 st.title("🌦️ Pemantauan Cuaca Ekstrem 38 Provinsi Indonesia")
@@ -418,7 +425,79 @@ with tab_peta:
 
 with tab_prediksi:
     st.subheader("Prediksi Suhu Maksimum Esok Hari")
-    st.info("Hasil model prediksi dan perbandingannya dengan baseline akan ditampilkan di sini.")
+    st.caption(
+        "Model gradient boosting dilatih dengan data 2020–2023, lalu diuji pada 2024. Pembandingnya adalah baseline "
+        "sederhana: suhu besok dianggap sama dengan hari ini. Tab ini selalu memakai seluruh data uji 2024, "
+        "jadi tidak mengikuti filter tanggal."
+    )
+    try:
+        df_prediksi = muat_prediksi().filter(pl.col("provinsi").is_in(filter_aktif["provinsi"]))
+    except duckdb.Error:
+        st.error("Hasil prediksi di HuggingFace belum bisa dibaca. Muat ulang halaman beberapa saat lagi.")
+    else:
+        metrik = hitung_metrik(df_prediksi).row(0, named=True)
+        kol_rmse, kol_mae, kol_perbaikan = st.columns(3)
+        with kol_rmse:
+            st.metric(
+                "RMSE model",
+                f"{angka(metrik['rmse_model'], 2)} °C",
+                help="Ukuran rata-rata kesalahan yang memberi bobot lebih besar pada kesalahan besar.",
+            )
+            st.caption(f"Baseline {angka(metrik['rmse_baseline'], 2)} °C")
+        with kol_mae:
+            st.metric(
+                "MAE model", f"{angka(metrik['mae_model'], 2)} °C", help="Rata-rata selisih prediksi dan suhu aktual."
+            )
+            st.caption(f"Baseline {angka(metrik['mae_baseline'], 2)} °C")
+        with kol_perbaikan:
+            st.metric("RMSE turun", f"{angka(metrik['perbaikan_pct'], 1)}%")
+            st.caption("Dibanding baseline")
+
+        provinsi_prediksi = st.selectbox("Provinsi", options=filter_aktif["provinsi"], key="provinsi_prediksi")
+        df_garis = (
+            df_prediksi.filter(pl.col("provinsi") == provinsi_prediksi)
+            .rename({"aktual": "Aktual", "prediksi": "Prediksi"})
+            .unpivot(on=["Aktual", "Prediksi"], index="tanggal", variable_name="jenis", value_name="suhu")
+        )
+        fig = px.line(
+            df_garis,
+            x="tanggal",
+            y="suhu",
+            color="jenis",
+            color_discrete_map={"Aktual": "#8a97a6", "Prediksi": WARNA_KATEGORI[0]},
+            title=f"Suhu maksimum aktual dan prediksi di {provinsi_prediksi}, 2024",
+            labels={"tanggal": "Tanggal", "suhu": "Suhu maksimum (°C)", "jenis": ""},
+        )
+        fig.update_traces(line_width=2, hovertemplate="%{y:,.1f} °C")
+        fig.update_layout(
+            hovermode="x unified", legend={"orientation": "h", "y": 1, "yanchor": "bottom", "x": 0, "title": None}
+        )
+        fig.update_xaxes(hoverformat="%d/%m/%Y")
+        tampilkan(fig)
+
+        df_rmse = hitung_metrik(df_prediksi, per="provinsi").sort("rmse_model", descending=True)
+        fig = px.bar(
+            df_rmse.rename({"rmse_model": "Model", "rmse_baseline": "Baseline"}).unpivot(
+                on=["Baseline", "Model"], index="provinsi", variable_name="jenis", value_name="rmse"
+            ),
+            x="rmse",
+            y="provinsi",
+            color="jenis",
+            barmode="group",
+            orientation="h",
+            color_discrete_map={"Model": WARNA_KATEGORI[0], "Baseline": "#c3ccd6"},
+            title="RMSE model dan baseline per provinsi (makin kecil makin akurat)",
+            labels={"rmse": "RMSE (°C)", "provinsi": "Provinsi", "jenis": ""},
+        )
+        fig.update_traces(hovertemplate="%{y}: %{x:,.2f} °C")
+        fig.update_layout(
+            legend={"orientation": "h", "y": 1, "yanchor": "bottom", "x": 0, "title": None, "traceorder": "reversed"},
+            bargap=0.3,
+        )
+        fig.update_yaxes(
+            title=None, dtick=1, categoryorder="array", categoryarray=df_rmse["provinsi"].to_list()
+        )
+        tampilkan(fig, tinggi=160 + 26 * df_rmse.height)
 
 with tab_tabel:
     st.subheader("Data Terfilter")
