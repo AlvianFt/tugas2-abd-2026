@@ -6,8 +6,8 @@ FROM python:3.12-slim
 
 WORKDIR /app
 
+# curl dipakai oleh HEALTHCHECK. Semua paket Python tersedia sebagai wheel, jadi tidak perlu compiler.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
