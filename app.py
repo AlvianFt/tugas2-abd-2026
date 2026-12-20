@@ -41,6 +41,9 @@ WARNA_KATEGORI = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"]
 MAKS_BANDING = len(WARNA_KATEGORI)
 # Kategori hujan BMKG dari ringan ke berat: biru makin gelap
 WARNA_HUJAN = dict(zip(queries.URUTAN_KATEGORI[1:], ["#84b9f3", "#257de0", "#0e3d7e"]))
+# Skala nilai rendah ke tinggi untuk heatmap dan peta
+SKALA_BIRU = ["#cce3fd", "#84b9f3", "#338ced", "#1b64be", "#0e3d7e"]
+BULAN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"]
 
 st.set_page_config(
     page_title="Cuaca Ekstrem Indonesia",
@@ -80,6 +83,11 @@ def muat_kpi(provinsi: tuple, mulai: date, akhir: date, ambang_hujan: int) -> di
 @st.cache_data(ttl=3600, max_entries=30, show_spinner="Menghitung kategori hujan...")
 def muat_kategori_hujan(provinsi: tuple, mulai: date, akhir: date) -> pl.DataFrame:
     return queries.query_kategori_hujan(koneksi().cursor(), provinsi, mulai, akhir)
+
+
+@st.cache_data(ttl=3600, max_entries=30, show_spinner="Menghitung data bulanan...")
+def muat_bulanan(provinsi: tuple, mulai: date, akhir: date) -> pl.DataFrame:
+    return queries.query_bulanan(koneksi().cursor(), provinsi, mulai, akhir)
 
 
 st.title("🌦️ Pemantauan Cuaca Ekstrem 38 Provinsi Indonesia")
@@ -276,6 +284,31 @@ with tab_ekstrem:
         tanpa_lebat = len(filter_aktif["provinsi"]) - urutan.height
         if tanpa_lebat:
             st.caption(f"{tanpa_lebat} provinsi lain tidak mencatat hari hujan lebat pada filter ini.")
+
+    df_pivot = queries.pivot_bulan_provinsi_polars(
+        muat_bulanan(filter_aktif["provinsi"], tanggal_mulai, tanggal_selesai)
+    )
+    # Provinsi diurutkan dari barat ke timur mengikuti daftar pulau, agar pola musim antarwilayah terlihat
+    urutan_barat_timur = [nama_provinsi[kode] for daftar in PULAU.values() for kode in daftar]
+    df_pivot = df_pivot.sort(pl.col("provinsi").replace_strict(urutan_barat_timur, range(len(urutan_barat_timur))))
+    kolom_bulan = [k for k in df_pivot.columns if k != "provinsi"]
+    fig = px.imshow(
+        df_pivot.select(kolom_bulan).to_numpy(),
+        x=[BULAN[int(k) - 1] for k in kolom_bulan],
+        y=df_pivot["provinsi"].to_list(),
+        color_continuous_scale=SKALA_BIRU,
+        zmin=0,
+        aspect="auto",
+        title="Rata-rata curah hujan per bulan kalender",
+        labels={"x": "Bulan", "y": "Provinsi", "color": "mm/bulan"},
+    )
+    fig.update_traces(xgap=2, ygap=2, hovertemplate="%{y}, %{x}<br>%{z:,.0f} mm/bulan<extra></extra>")
+    fig.update_yaxes(title=None, dtick=1)
+    tampilkan(fig, tinggi=160 + 22 * df_pivot.height)
+    st.caption(
+        "Provinsi diurutkan dari barat ke timur. Bulan yang hanya sebagian masuk rentang tanggal "
+        "akan terlihat lebih kering dari sebenarnya."
+    )
 
 with tab_peta:
     st.subheader("Sebaran per Provinsi")
