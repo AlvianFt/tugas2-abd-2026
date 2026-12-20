@@ -214,6 +214,14 @@ def tampilkan(fig, tinggi: int = 420) -> None:
     st.plotly_chart(fig, width="stretch")
 
 
+def narasi(judul: str, isi: str) -> None:
+    """Kotak penjelasan temuan. Angkanya dihitung dari data lengkap, jadi tidak berubah mengikuti filter."""
+    with st.container(border=True):
+        st.markdown(f"**💡 {judul}**")
+        st.markdown(isi)
+        st.caption("Berdasarkan data lengkap 2020–2024 di 38 ibu kota provinsi, tidak mengikuti filter.")
+
+
 def angka(nilai: float, desimal: int = 0) -> str:
     """Format angka Indonesia: titik untuk ribuan, koma untuk desimal."""
     return f"{nilai:,.{desimal}f}".translate(str.maketrans(",.", ".,"))
@@ -296,6 +304,13 @@ with tab_tren:
         fig.update_xaxes(hoverformat="%d/%m/%Y")
         tampilkan(fig)
 
+    narasi(
+        "Kemarau 2023 paling kering dalam lima tahun",
+        "Rata-rata hujan 30 hari turun sampai 3,1 mm/hari pada Agustus 2023, terendah selama 2020–2024. "
+        "Pada 2022 titik terendahnya masih 6,9 mm/hari. Kondisi ini bertepatan dengan El Niño 2023. "
+        "Hujan kemudian naik lagi sampai 12,0 mm/hari pada akhir Januari 2024, yang tertinggi dalam lima tahun.",
+    )
+
 with tab_ekstrem:
     st.subheader("Kejadian Hujan Ekstrem dan Anomali")
     df_kategori = muat_kategori_hujan(filter_aktif["provinsi"], tanggal_mulai, tanggal_selesai).filter(
@@ -324,6 +339,13 @@ with tab_ekstrem:
         if tanpa_lebat:
             st.caption(f"{tanpa_lebat} provinsi lain tidak mencatat hari hujan lebat pada filter ini.")
 
+    narasi(
+        "Hujan lebat terpusat di beberapa kota",
+        "Jayapura (Papua) mencatat 47 hari hujan lebat, disusul Padang (Sumatera Barat) 42 hari dan Bengkulu 30 hari. "
+        "Tiga kota ini menyumbang lebih dari seperempat dari 432 kejadian di 38 kota. Hujan ekstrem di atas "
+        "150 mm/hari jauh lebih jarang, hanya 27 kejadian, dan 6 di antaranya di Jayapura.",
+    )
+
     df_pivot = queries.pivot_bulan_provinsi_polars(
         muat_bulanan(filter_aktif["provinsi"], tanggal_mulai, tanggal_selesai)
     )
@@ -347,6 +369,12 @@ with tab_ekstrem:
     st.caption(
         "Provinsi diurutkan dari barat ke timur. Bulan yang hanya sebagian masuk rentang tanggal "
         "akan terlihat lebih kering dari sebenarnya."
+    )
+    narasi(
+        "Musim hujan tidak datang bersamaan",
+        "Di Kupang (Nusa Tenggara Timur), curah hujan Mei–September hanya 6–21 mm/bulan, padahal Februari mencapai "
+        "343 mm. Ambon (Maluku) justru sebaliknya: puncak hujannya pada Juli, 537 mm/bulan, saat Jawa dan Nusa Tenggara "
+        "sedang kemarau. Karena itu kesiapsiagaan banjir tidak bisa memakai satu jadwal untuk semua daerah.",
     )
 
     df_kuartil, df_anomali = ringkas_suhu(filter_aktif["provinsi"], tanggal_mulai, tanggal_selesai)
@@ -383,6 +411,12 @@ with tab_ekstrem:
     st.caption(
         f"Ditemukan {angka(df_anomali.height)} hari anomali. Hari disebut anomali bila suhunya lebih dari 1,5 kali "
         "rentang antarkuartil (IQR) di luar kotak. Batasnya dihitung per kota, jadi menyesuaikan iklim setempat."
+    )
+    narasi(
+        "Hari panas tidak biasa menumpuk di 2023 dan 2024",
+        "Dari 686 hari anomali yang lebih panas dari biasanya, 615 hari (sekitar 90%) terjadi pada 2023 dan 2024. "
+        "Sebagian besar muncul pada September dan Oktober, di akhir kemarau. Data lima tahun belum cukup untuk "
+        "menyimpulkan tren perubahan iklim, tetapi pola ini layak dipantau.",
     )
 
 with tab_peta:
@@ -426,6 +460,12 @@ with tab_peta:
     st.caption(
         "Warna menunjukkan rata-rata indikator pada rentang tanggal terpilih. "
         f"Makin besar titik, makin banyak hari dengan hujan di atas {ambang_hujan} mm."
+    )
+    narasi(
+        "Daerah kering pun bisa mengalami hujan paling ekstrem",
+        "Jayapura paling basah dengan rata-rata 15,2 mm/hari, sekitar 3,5 kali Kupang yang paling kering (4,3 mm/hari). "
+        "Namun hujan harian tertinggi justru tercatat di Kupang, 301,9 mm pada 4 April 2021, saat Siklon Tropis Seroja. "
+        "Rata-rata yang rendah tidak berarti risikonya rendah.",
     )
 
 with tab_prediksi:
@@ -504,6 +544,14 @@ with tab_prediksi:
         )
         tampilkan(fig, tinggi=160 + 26 * df_rmse.height)
 
+        narasi(
+            "Model lebih akurat dari baseline, tetapi meremehkan hari terpanas",
+            "Kesalahan prediksi (RMSE) model 1,13 °C, atau 19,4% lebih rendah dari baseline 1,41 °C, dan lebih baik di "
+            "semua 38 provinsi. Prediksi paling akurat di Kepulauan Riau (0,69 °C) dan paling sulit di Papua Pegunungan "
+            "(1,82 °C). Pada hari-hari terpanas (5% teratas di tiap kota), prediksinya rata-rata 1,3 °C terlalu rendah, "
+            "jadi model ini belum cukup untuk peringatan dini gelombang panas.",
+        )
+
 with tab_tabel:
     st.subheader("Data Terfilter")
     keterangan = f"{angka(df_harian.height)} baris harian sesuai filter."
@@ -542,6 +590,11 @@ with tab_tabel:
 
 st.divider()
 st.caption(
-    "Sumber data: [Open-Meteo](https://open-meteo.com) Historical Weather API, "
-    "berbasis reanalisis ERA5 (Copernicus), lisensi CC BY 4.0."
+    "Sumber data: [Weather data by Open-Meteo.com](https://open-meteo.com), lisensi "
+    "[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Generated using Copernicus Climate Change Service "
+    "information. Data digabung dan diolah menjadi ringkasan harian."
+)
+st.caption(
+    "Data ini hasil reanalisis (model yang menggabungkan pengamatan), bukan pengukuran langsung stasiun BMKG. Hujan "
+    "lokal yang sangat sempit bisa tercatat lebih rendah dari kenyataan. Satu titik ibu kota mewakili tiap provinsi."
 )
