@@ -2,12 +2,27 @@
 # Dibaca otomatis oleh Streamlit, baik saat dijalankan lokal maupun di Streamlit Community Cloud.
 
 [theme]
-base = "light"
-primaryColor = "#1565C0"              # biru: aksen tombol, slider, dan pilihan aktif
-backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#EEF3F8"  # latar sidebar dan kartu
-textColor = "#1F2933"
-font = "sans serif"
+base = "dark"
+primaryColor = "#8cc7e2"              # biru laut muda: aksen pilihan aktif
+backgroundColor = "#16232b"           # biru keabuan: latar halaman
+secondaryBackgroundColor = "#2c414d"  # latar kolom isian
+textColor = "#ffffff"
+borderColor = "#3a525f"
+linkColor = "#8cc7e2"
+baseRadius = "0.7rem"
+# Sora diambil dari Google Fonts; bila gagal dimuat, dipakai font bawaan perangkat
+font = "Sora:https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700;800&display=swap, sans-serif"
+headingFontWeights = [700, 700, 600]
+
+[theme.sidebar]                       # sidebar filter
+primaryColor = "#8cc7e2"
+backgroundColor = "#30454f"
+secondaryBackgroundColor = "#3f5966"
+textColor = "#ffffff"
+borderColor = "#506b78"
+
+[client]
+toolbarMode = "viewer"                # menyembunyikan tombol Deploy dan menu pengembang
 
 [browser]
 gatherUsageStats = false
