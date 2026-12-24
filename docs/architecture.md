@@ -76,7 +76,7 @@ flowchart TD
 ## 4. Rencana Pemrosesan Data & Strategi Caching
 
 ### 4.1 Peran DuckDB (SQL Engine)
-- **Pembacaan data:** membaca langsung folder Parquet terpartisi per tahun dari HuggingFace Datasets (`read_parquet('hf://datasets/<user>/<dataset>/**/*.parquet', hive_partitioning = true)`), atau dari `data/processed/` saat pengembangan lokal. Filter tahun hanya membaca partisi yang dibutuhkan.
+- **Pembacaan data:** membaca langsung folder Parquet terpartisi per tahun dari HuggingFace Datasets (`read_parquet('hf://datasets/Alv5/cuaca-ekstrem-indonesia/cuaca/**/*.parquet', hive_partitioning = true)`), atau dari `data/processed/` saat pengembangan lokal. Filter tahun hanya membaca partisi yang dibutuhkan.
 - **Kueri berparameter:** semua nilai filter dashboard (provinsi, rentang tanggal) dikirim sebagai parameter `?`, tidak disisipkan langsung ke teks SQL.
 - **Operasi analitik berat yang didelegasikan ke DuckDB:**
   - Agregasi per jam → harian: total curah hujan harian, suhu rata-rata/maksimum/minimum harian.
@@ -144,4 +144,4 @@ Setiap anggota memegang satu peran, dan nilai perorangan dihitung dari rubrik pe
 |-------------|-------|-------------------------------------|
 | Alvian Farhat (@AlvianFt) | Data Backend + Repo & Deploy Maintainer | Skrip unduh dan validasi data Open-Meteo, Parquet di HuggingFace Datasets, `src/queries.py` (kueri berparameter DuckDB dan transformasi Polars), model prediksi suhu dan evaluasinya, test di `tests/`, `data/README.md`; branch protection dan review PR, GitHub Actions, `requirements.txt`, Dockerfile, deploy ke Streamlit Community Cloud, `README.md` |
 | Alfito Afdhan Nugraha (@pitobravooo69) | Aplikasi Frontend | `app.py` dan `.streamlit/config.toml`: filter, KPI, visualisasi Plotly, caching, narasi insight |
-| Bersama | — | Review pull request anggota lain, video demo 3–5 menit, dan presentasi |
+| Bersama | — | Review pull request anggota lain dan video presentasi 3–4 menit |
